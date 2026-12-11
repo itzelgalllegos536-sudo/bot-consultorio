@@ -27,8 +27,9 @@ import {
 } from "./lib/comun.mjs";
 import * as agenda from "./lib/agenda.mjs";
 
+// Una funcion programada NO puede llevar path propio: Netlify lo rechaza.
+// El disparo a mano vive en recordatorios-manual.mjs, en /api/recordatorios.
 export const config = {
-  path: "/api/recordatorios",
   schedule: "0 * * * *", // cada hora en punto
 };
 
