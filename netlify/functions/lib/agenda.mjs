@@ -203,6 +203,9 @@ const REGLAS_DEF = {
   hora_ini: "09:00", hora_fin: "18:30",
   sabado_hora_ini: "08:00", sabado_hora_fin: "16:00",
   ultima_cita: null, sabado_ultima_cita: "14:00",
+  // Un tratamiento no es solo el tratamiento: es consentimiento, acomodar,
+  // hacerlo, cobrar y limpiar. Por eso se aparta de dos horas para arriba.
+  duracion_default_min: 120,
   min_citas_dia: 3, tope_citas_dia: 5, min_dias_semana: 3,
   max_opciones: 3, anticipacion_horas: 24, ventana_dias: 14,
   limite_horas_antes: 12, corte_manana: "13:00",
@@ -360,8 +363,9 @@ export async function marcarRecordatorio(id, cual) {
    · se prefiere pegar la cita con las que ya hay, para no dejar huecos
    · entre iguales, lo más pronto posible                              */
 
-export async function sugerir({ duracion = 60, doctora = "itzel", franja = "cualquiera" } = {}) {
+export async function sugerir({ duracion = null, doctora = "itzel", franja = "cualquiera" } = {}) {
   const { reglas, bloqueos } = await cargar();
+  duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
   const hoy = hoyISO();
   const desdeMin = minutosDeAhora() + Number(reglas.anticipacion_horas || 24) * 60;
   const ventana = Number(reglas.ventana_dias || 14);
