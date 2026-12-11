@@ -9,8 +9,22 @@
 // servidor. Si se usa la llave anon, las reglas de RLS pueden bloquear
 // escrituras y el bot no podrá confirmar citas.
 
-const SB_URL = process.env.SB_URL;
-const SB_KEY = process.env.SB_KEY;
+// Los nombres de las variables cambiaron con el tiempo: se aceptan los dos,
+// para que no haya que volver a copiar la llave cada vez que algo se renombra.
+const SB_URL =
+  process.env.SB_URL ||
+  process.env.SUPABASE_URL;
+const SB_KEY =
+  process.env.SB_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_KEY;
+
+if (!SB_URL || !SB_KEY) {
+  console.error(
+    "Falta la conexion a Supabase. Hay que poner SB_URL y SB_KEY (o SUPABASE_URL y " +
+      "SUPABASE_SERVICE_ROLE_KEY) en las variables del sitio, con scope de Functions."
+  );
+}
 
 function cabeceras(extra = {}) {
   return {
