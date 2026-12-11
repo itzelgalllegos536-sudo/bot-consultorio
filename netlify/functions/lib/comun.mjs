@@ -1,0 +1,144 @@
+import { getStore } from "@netlify/blobs";
+
+const GRAPH = `https://graph.facebook.com/${process.env.GRAPH_VERSION || "v27.0"}`;
+
+export function store() {
+  return getStore({ name: "chats", consistency: "strong" });
+}
+
+export async function leerChat(waId) {
+  const data = await store().get(`chat/${waId}`, { type: "json" });
+  return (
+    data || {
+      wa_id: waId,
+      nombre: "",
+      mensajes: [],
+      pausado: false,
+      avisos: [],
+      sinLeer: false,
+      ultimoMensajePaciente: 0,
+      actualizado: 0,
+    }
+  );
+}
+
+export async function guardarChat(chat) {
+  chat.actualizado = Date.now();
+  // Guardamos solo los últimos 200 mensajes para que no crezca sin límite
+  if (chat.mensajes.length > 200) chat.mensajes = chat.mensajes.slice(-200);
+  await store().setJSON(`chat/${chat.wa_id}`, chat);
+}
+
+export async function listarChats() {
+  const { blobs } = await store().list({ prefix: "chat/" });
+  const chats = await Promise.all(
+    blobs.map((b) => store().get(b.key, { type: "json" }))
+  );
+  return chats.filter(Boolean).sort((a, b) => b.actualizado - a.actualizado);
+}
+
+// Evita contestar dos veces el mismo mensaje (Meta a veces reenvía)
+export async function yaVisto(msgId) {
+  const key = `visto/${msgId}`;
+  if (await store().get(key)) return true;
+  await store().set(key, "1");
+  return false;
+}
+
+export async function enviarTexto(to, body) {
+  const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.WA_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to,
+      type: "text",
+      text: { body, preview_url: true },
+    }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    console.error("Error enviando WhatsApp", r.status, JSON.stringify(data));
+    throw new Error(data?.error?.message || `WhatsApp ${r.status}`);
+  }
+  return data;
+}
+
+/**
+ * Manda una plantilla aprobada por Meta.
+ * Es la ÚNICA forma de escribirle a alguien que no nos ha escrito en las
+ * últimas 24 horas. Si la plantilla no existe o no está aprobada, Meta
+ * rechaza el mensaje: por eso aquí truena en vez de quedarse callado.
+ */
+export async function enviarPlantilla(to, plantilla, parametros = [], idioma = "es_MX") {
+  const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.WA_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to,
+      type: "template",
+      template: {
+        name: plantilla,
+        language: { code: idioma },
+        components: parametros.length
+          ? [{ type: "body", parameters: parametros.map((t) => ({ type: "text", text: String(t) })) }]
+          : [],
+      },
+    }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    console.error("Error enviando plantilla", r.status, JSON.stringify(data));
+    throw new Error(data?.error?.message || `Plantilla ${r.status}`);
+  }
+  return data;
+}
+
+/** ¿la persona nos escribió en las últimas 24 h? Si no, solo se puede plantilla. */
+export function ventanaAbierta(chat) {
+  return Date.now() - (chat?.ultimoMensajePaciente || 0) < 24 * 60 * 60 * 1000;
+}
+
+export async function marcarLeido(msgId) {
+  try {
+    await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.WA_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        status: "read",
+        message_id: msgId,
+      }),
+    });
+  } catch (e) {
+    console.error("No se pudo marcar como leído", e);
+  }
+}
+
+// Descarga una imagen/archivo que mandó el paciente (para verla en la bandeja)
+export async function descargarMedia(mediaId) {
+  const auth = { Authorization: `Bearer ${process.env.WA_TOKEN}` };
+  const meta = await fetch(`${GRAPH}/${mediaId}`, { headers: auth }).then((r) =>
+    r.json()
+  );
+  if (!meta.url) throw new Error("No se encontró el archivo");
+  const file = await fetch(meta.url, { headers: auth });
+  return { body: await file.arrayBuffer(), mime: meta.mime_type || "application/octet-stream" };
+}
+
+export function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}

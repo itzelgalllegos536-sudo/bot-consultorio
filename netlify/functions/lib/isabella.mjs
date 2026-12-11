@@ -1,0 +1,306 @@
+import { SYSTEM_PROMPT } from "./conocimiento.mjs";
+import * as agenda from "./agenda.mjs";
+import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
+
+const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
+
+const TOOLS = [
+  {
+    name: "registrar_aviso",
+    description:
+      "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda.",
+    input_schema: {
+      type: "object",
+      properties: {
+        tipo: {
+          type: "string",
+          enum: ["cita", "seguro", "urgente", "hablar_con_doctora", "queja", "duda"],
+        },
+        detalle: {
+          type: "string",
+          description:
+            "Resumen corto con los datos que dio la persona. Solo lo que la persona dijo.",
+        },
+      },
+      required: ["tipo", "detalle"],
+    },
+  },
+  {
+    name: "ver_mis_citas",
+    description:
+      "Consulta las próximas citas de la persona con la que estás hablando, con su fecha, hora, tratamiento, si ya está confirmada y hasta cuándo tiene para confirmar. Úsala cuando pregunte por su cita, cuando quiera confirmarla, moverla o cancelarla, y antes de ofrecerle horarios nuevos.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "confirmar_cita",
+    description:
+      "Confirma una cita de la persona. Úsala solo cuando diga claramente que SÍ va a asistir. Primero consulta ver_mis_citas para saber cuál es.",
+    input_schema: {
+      type: "object",
+      properties: { cita_id: { type: "string", description: "El id que te dio ver_mis_citas" } },
+      required: ["cita_id"],
+    },
+  },
+  {
+    name: "cancelar_cita",
+    description:
+      "Cancela una cita de la persona. Úsala solo cuando lo pida de forma clara. Antes de usarla, pregúntale si está segura.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cita_id: { type: "string" },
+        motivo: { type: "string", description: "Lo que dijo la persona, en pocas palabras" },
+      },
+      required: ["cita_id"],
+    },
+  },
+  {
+    name: "horarios_disponibles",
+    description:
+      "Trae los horarios que la doctora puede ofrecer, ya ordenados por conveniencia. Úsala cuando la persona quiera una cita o quiera moverla. Ofrécele TAL CUAL los que te devuelva, sin inventar otros ni cambiar las horas.",
+    input_schema: {
+      type: "object",
+      properties: {
+        duracion_min: {
+          type: "number",
+          description: "Cuánto va a durar. 30 una revisión, 60 una valoración o limpieza, 90 o 120 un tratamiento largo. Si no sabes, 60.",
+        },
+        franja: {
+          type: "string",
+          enum: ["cualquiera", "manana", "tarde"],
+          description: "Solo si la persona pidió mañana o tarde.",
+        },
+      },
+    },
+  },
+  {
+    name: "apartar_cita",
+    description:
+      "Aparta uno de los horarios que te dio horarios_disponibles. Queda como solicitud: la doctora la confirma. Úsala solo cuando la persona haya escogido un horario y te haya dado su nombre completo.",
+    input_schema: {
+      type: "object",
+      properties: {
+        fecha: { type: "string", description: "Tal como te la dio horarios_disponibles (2026-12-15)" },
+        hora: { type: "string", description: "Tal como te la dio horarios_disponibles (13:00)" },
+        duracion_min: { type: "number" },
+        nombre: { type: "string", description: "Nombre completo de la persona" },
+        motivo: { type: "string", description: "Para qué viene, en pocas palabras" },
+      },
+      required: ["fecha", "hora", "nombre"],
+    },
+  },
+];
+
+/* ─────────── ejecución de las herramientas ───────────
+   Regla de seguridad: Isabella solo puede tocar citas de ESE número.
+   Lo que escribe el paciente es texto, no órdenes: aunque mande un id
+   ajeno o pida "cancela todas las citas", aquí se revisa el teléfono
+   antes de mover nada.                                                */
+
+async function ejecutar(nombre, args, chat, avisos) {
+  if (nombre === "registrar_aviso") {
+    avisos.push({ tipo: args.tipo, detalle: args.detalle });
+    return "Registrado. La doctora lo verá en su bandeja.";
+  }
+
+  if (!agenda.hayAgenda()) {
+    return "La agenda no está disponible en este momento. Toma los datos y registra un aviso con registrar_aviso para que la doctora lo vea.";
+  }
+
+  const paciente = chat.paciente ?? (chat.paciente = await agenda.pacientePorWa(chat.wa_id));
+
+  try {
+    if (nombre === "ver_mis_citas") {
+      const { reglas } = await agenda.cargar();
+      const citas = await agenda.citasDe(chat.wa_id, paciente);
+      if (!citas.length) {
+        return JSON.stringify({
+          citas: [],
+          nota: "No tiene ninguna cita próxima a su nombre con este número.",
+        });
+      }
+      return JSON.stringify({
+        paciente_conocido: Boolean(paciente),
+        citas: citas.map((c) => ({
+          cita_id: c.id,
+          cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
+          fecha: c.fecha,
+          hora: c.hora,
+          tratamiento: c.tratamiento || "por definir",
+          estado: c.estado,
+          confirmar_antes_de: agenda.limiteEnPalabras(c, reglas),
+        })),
+      });
+    }
+
+    if (nombre === "confirmar_cita" || nombre === "cancelar_cita") {
+      const cita = await agenda.citaPorId(args.cita_id);
+      if (!cita) return "No encontré esa cita.";
+      const esSuya =
+        agenda.diezDigitos(cita.telefono) === agenda.diezDigitos(chat.wa_id) ||
+        (paciente && cita.paciente_id === paciente.id);
+      if (!esSuya) {
+        console.error("Intento de tocar una cita ajena", args.cita_id, chat.wa_id);
+        return "Esa cita no está a nombre de este número, no la puedo mover. Ofrece registrar un aviso para que la doctora revise.";
+      }
+      if (nombre === "confirmar_cita") {
+        await agenda.confirmar(cita.id);
+        avisos.push({
+          tipo: "cita",
+          detalle: `Confirmó su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}.`,
+          sinPendiente: true,
+        });
+        return `Confirmada la cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Dile que ahí la esperamos.`;
+      }
+      await agenda.cancelar(cita.id, args.motivo || "cancelada por el paciente por WhatsApp");
+      avisos.push({
+        tipo: "cita",
+        detalle: `CANCELÓ su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Motivo: ${args.motivo || "no lo dijo"}.`,
+      });
+      return "Cancelada. Pregúntale si quiere que le busques otro día.";
+    }
+
+    if (nombre === "horarios_disponibles") {
+      const opciones = await agenda.sugerir({
+        duracion: Number(args.duracion_min) || 60,
+        franja: args.franja || "cualquiera",
+      });
+      if (!opciones.length) {
+        return "No hay horarios libres en las próximas dos semanas. Registra un aviso para que la doctora le acomode algo.";
+      }
+      return JSON.stringify({
+        opciones,
+        nota: "Ofrécele estos horarios con las mismas palabras. No inventes otros.",
+      });
+    }
+
+    if (nombre === "apartar_cita") {
+      const { cita, pagaAnticipo, aprobar } = await agenda.apartar({
+        fecha: args.fecha,
+        hora: args.hora,
+        duracion: Number(args.duracion_min) || 60,
+        nombre: args.nombre,
+        telefono: chat.wa_id,
+        pacienteId: paciente ? paciente.id : null,
+        tratamiento: args.motivo || "",
+        conocido: Boolean(paciente),
+      });
+      avisos.push({
+        tipo: "cita",
+        detalle: `Apartó cita por WhatsApp: ${args.nombre} · ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} · ${args.motivo || "motivo sin especificar"}${pagaAnticipo ? " · falta anticipo" : ""}. Falta que la apruebes.`,
+      });
+      return JSON.stringify({
+        apartada: true,
+        cuando: `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`,
+        paga_anticipo: pagaAnticipo,
+        la_doctora_confirma: aprobar,
+        nota: pagaAnticipo
+          ? "Dile que queda apartada mientras la doctora la confirma, y que para dejarla fija se pide el anticipo; la doctora le manda la liga de pago por aquí."
+          : "Dile que queda apartada y que la doctora se la confirma por aquí.",
+      });
+    }
+  } catch (e) {
+    if (e.ocupado) {
+      return "Ese horario ya se ocupó. Vuelve a pedir horarios_disponibles y ofrécele los nuevos.";
+    }
+    console.error("Herramienta", nombre, "falló:", e.message);
+    return "No pude hacerlo en este momento. Toma los datos y registra un aviso para la doctora.";
+  }
+
+  return "Esa herramienta no existe.";
+}
+
+// Convierte el historial guardado al formato que pide Claude (roles alternados)
+function historialParaClaude(mensajes) {
+  const out = [];
+  for (const m of mensajes.slice(-30)) {
+    const role = m.de === "paciente" ? "user" : "assistant";
+    const text =
+      m.de === "doctora" ? `(La doctora respondió personalmente:) ${m.texto}` : m.texto;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content += `\n${text}`;
+    else out.push({ role, content: text });
+  }
+  // Claude necesita que el primer mensaje sea del usuario
+  while (out.length && out[0].role !== "user") out.shift();
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   LA VUELTA CON CLAUDE
+   La misma para las pacientes y para la doctora; lo que cambia es el
+   prompt, las herramientas y quién las ejecuta.
+   ══════════════════════════════════════════════════════════════════ */
+async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700 }) {
+  for (let i = 0; i < 8; i++) {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": process.env.ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ model: MODELO, max_tokens: maxTokens, system, tools, messages }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      console.error("Error de Claude", r.status, JSON.stringify(data));
+      throw new Error(data?.error?.message || `Claude ${r.status}`);
+    }
+    const usos = data.content.filter((c) => c.type === "tool_use");
+    if (data.stop_reason !== "tool_use" || usos.length === 0) {
+      return data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+    }
+    messages.push({ role: "assistant", content: data.content });
+    const resultados = [];
+    for (const t of usos) {
+      const salida = await ejecuta(t.name, t.input || {});
+      resultados.push({ type: "tool_result", tool_use_id: t.id, content: salida });
+    }
+    messages.push({ role: "user", content: resultados });
+  }
+  return "";
+}
+
+/**
+ * Isabella cuando le escribe la doctora (o alguien del consultorio).
+ * `enviar(telefono, texto) -> boolean` lo pone quien la llama (el webhook),
+ * para que este archivo no dependa de WhatsApp ni de los blobs.
+ * Devuelve { texto }.
+ */
+export async function responderDoctora(chat, quien, enviar) {
+  const messages = historialParaClaude(chat.mensajes);
+  const texto = await vuelta({
+    system: promptDoctora(quien),
+    tools: TOOLS_DOCTORA,
+    messages,
+    maxTokens: 900,
+    ejecuta: (nombre, args) =>
+      ejecutaDoctora(nombre, args, quien, { chat, enviar: enviar || (async () => false) }),
+  });
+  return { texto, avisos: [] };
+}
+
+/**
+ * Genera la respuesta de Isabella.
+ * Devuelve { texto, avisos: [{tipo, detalle}] }
+ */
+export async function responder(chat) {
+  const messages = historialParaClaude(chat.mensajes);
+  const avisos = [];
+
+  const quien = chat.paciente ? `Es paciente del consultorio: ${agenda.nombreDe(chat.paciente)}.` : "";
+  const contexto =
+    `\n\n# Contexto\n` +
+    (chat.nombre ? `Nombre de perfil de WhatsApp: ${chat.nombre}. ` : "") +
+    `Número: +${chat.wa_id}. ${quien}\n` +
+    `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.`;
+
+  const texto = await vuelta({
+    system: SYSTEM_PROMPT + contexto,
+    tools: TOOLS,
+    messages,
+    ejecuta: (nombre, args) => ejecutar(nombre, args, chat, avisos),
+  });
+  return { texto, avisos };
+}

@@ -1,0 +1,1177 @@
+// ═══════════════════════════════════════════════════════════════════
+//  ISABELLA, MODO DOCTORA
+//
+//  Cuando el mensaje viene de un número que está en staff_v2, Isabella
+//  deja de ser la asistente de los pacientes y se vuelve la del
+//  consultorio: mueve la agenda, abre expedientes, agrega al plan,
+//  cobra, arma claims y archiva radiografías.
+//
+//  Todo lo que hace cae en la MISMA base del portal, así que el portal
+//  se mueve solo. Y todo queda en staff_log_v2.
+//
+//  REGLA QUE ME DIO LA DOCTORA: solo cancelar y borrar preguntan.
+//  Lo demás se hace y se avisa.
+// ═══════════════════════════════════════════════════════════════════
+
+import * as agenda from "./agenda.mjs";
+import * as vision from "./vision.mjs";
+
+const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
+
+/* ─────────── ¿quién me está escribiendo? ─────────── */
+
+let _staff = null;
+export async function quienEs(waId) {
+  const diez = agenda.diezDigitos(waId);
+  if (diez.length < 10) return null;
+  if (!_staff) {
+    try {
+      _staff = await sbGet("staff_v2", "activo=is.true&select=*");
+    } catch (e) {
+      console.error("No pude leer staff_v2:", e.message);
+      _staff = [];
+    }
+  }
+  return _staff.find((s) => agenda.diezDigitos(s.telefono) === diez) || null;
+}
+
+async function bitacora(quien, accion, detalle, resultado) {
+  try {
+    await sbPost("staff_log_v2", {
+      telefono: quien?.telefono || null,
+      nombre: quien?.nombre || null,
+      accion,
+      detalle,
+      resultado: String(resultado || "").slice(0, 500),
+    });
+  } catch (e) {
+    /* la bitácora nunca detiene el trabajo */
+  }
+}
+
+/* ─────────── utilidades ─────────── */
+
+const hoy = () => agenda.hoyISO();
+const periodoDe = (iso) => String(iso || hoy()).slice(0, 7);
+
+/** FDI → Universal, el número que usan las aseguranzas */
+export function universalDe(fdi) {
+  const n = parseInt(String(fdi || "").replace(/\D/g, ""), 10);
+  if (!n) return "";
+  const c = Math.floor(n / 10), p = n % 10;
+  if (p < 1 || p > 8) return "";
+  if (c === 1) return String(9 - p);
+  if (c === 2) return String(8 + p);
+  if (c === 3) return String(25 - p);
+  if (c === 4) return String(24 + p);
+  if (p > 5) return "";
+  const L = "ABCDEFGHIJKLMNOPQRST";
+  if (c === 5) return L[5 - p];
+  if (c === 6) return L[4 + p];
+  if (c === 7) return L[15 - p];
+  if (c === 8) return L[14 + p];
+  return "";
+}
+
+const nombreDe = (p) =>
+  p ? `${p.nombre || ""} ${p.apellidos || ""}`.trim() : "";
+
+/** Busca pacientes por nombre o teléfono. Devuelve los que empaten. */
+async function buscaPacientes(texto) {
+  const q = String(texto || "").trim();
+  if (!q) return [];
+  const digitos = q.replace(/\D/g, "");
+  if (digitos.length >= 7) {
+    const todos = await sbGet(
+      "pacientes_v2",
+      `telefono=ilike.*${digitos.slice(-7)}*&select=*&limit=20`
+    ).catch(() => []);
+    if (todos.length) return todos;
+    // los teléfonos están capturados de mil formas ("664 611 2233", "+52 664…"),
+    // así que la búsqueda de arriba se le pasa. Se comparan los últimos 10 dígitos.
+    if (digitos.length >= 10) {
+      const diez = agenda.diezDigitos(digitos);
+      const lista = await sbGet(
+        "pacientes_v2", "select=*&telefono=not.is.null&limit=2000"
+      ).catch(() => []);
+      const halla = lista.filter((p) => agenda.diezDigitos(p.telefono) === diez);
+      if (halla.length) return halla;
+    }
+  }
+  // por nombre: se parte en palabras para que "castillo jesus" también encuentre
+  const palabras = q.split(/\s+/).filter((w) => w.length > 2);
+  const vistos = new Map();
+  for (const w of palabras.slice(0, 3)) {
+    const r = await sbGet(
+      "pacientes_v2",
+      `or=(nombre.ilike.*${encodeURIComponent(w)}*,apellidos.ilike.*${encodeURIComponent(w)}*)&select=*&limit=20`
+    ).catch(() => []);
+    for (const p of r) vistos.set(p.id, p);
+  }
+  const lista = [...vistos.values()];
+  if (palabras.length < 2) return lista;
+  // con dos palabras, los que empatan con las dos van primero
+  return lista.sort((a, b) => {
+    const t = (p) => `${p.nombre || ""} ${p.apellidos || ""}`.toLowerCase();
+    const n = (p) => palabras.filter((w) => t(p).includes(w.toLowerCase())).length;
+    return n(b) - n(a);
+  });
+}
+
+/** El resumen de un paciente que le sirve a la doctora de un vistazo */
+async function resumenPaciente(pid) {
+  const [pac] = await sbGet("pacientes_v2", `id=eq.${pid}`);
+  if (!pac) return null;
+  const [segs, planes, citas, pagos] = await Promise.all([
+    sbGet("seguros_v2", `paciente_id=eq.${pid}&order=created_at.desc&limit=1`).catch(() => []),
+    sbGet("planes_v2", `paciente_id=eq.${pid}&order=created_at.desc`).catch(() => []),
+    sbGet("citas_v2", `paciente_id=eq.${pid}&fecha=gte.${hoy()}&estado=in.(pendiente,confirmada,apartada)&order=fecha&limit=4`).catch(() => []),
+    sbGet("pagos_v2", `paciente_id=eq.${pid}&select=monto,moneda,fecha,plan_id`).catch(() => []),
+  ]);
+  const plan = planes.find((p) => p.estado === "activo") || planes[0] || null;
+  let trats = [];
+  if (plan)
+    trats = await sbGet("tratamientos_v2", `plan_id=eq.${plan.id}&order=orden`).catch(() => []);
+  const hechos = trats.filter((t) => t.completado);
+  // igual que el portal: los pagos de ESTE plan, más los que no traen plan
+  const delPlan = plan ? pagos.filter((p) => p.plan_id === plan.id || !p.plan_id) : pagos;
+  const pagado = delPlan.reduce((s, p) => s + (Number(p.monto) || 0), 0);
+  const hecho = hechos.reduce((s, t) => s + (Number(t.precio) || 0), 0);
+  return {
+    paciente_id: pac.id,
+    nombre: nombreDe(pac),
+    telefono: pac.telefono,
+    alergias: pac.alergias || null,
+    idioma: pac.idioma || "es",
+    aseguranza: segs[0]
+      ? {
+          aseguradora: segs[0].aseguradora,
+          le_queda_del_ano: segs[0].max_anual_restante,
+          deducible: segs[0].deducible,
+          id_miembro: segs[0].id_miembro || segs[0].poliza,
+          notas: segs[0].notas_importantes || null,
+        }
+      : null,
+    plan_id: plan ? plan.id : null,
+    plan: plan ? plan.titulo : null,
+    tratamientos: trats.map((t) => ({
+      id: t.id,
+      que: t.nombre,
+      diente: t.pieza || null,
+      precio: t.precio,
+      hecho: !!t.completado,
+      claim: t.reclamo_estado || null,
+    })),
+    debe: Math.max(0, Math.round((hecho - pagado) * 100) / 100),
+    proximas_citas: citas.map((c) => ({
+      cita_id: c.id,
+      cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
+      fecha: c.fecha,
+      hora: c.hora,
+      tratamiento: c.tratamiento,
+      estado: c.estado,
+    })),
+  };
+}
+
+/** Un solo paciente, o el aviso de que hay varios / ninguno */
+async function unPaciente(texto) {
+  const lista = await buscaPacientes(texto);
+  if (!lista.length) return { error: `No encontré a nadie con "${texto}".` };
+  if (lista.length > 1) {
+    const t = (p) => `${p.nombre || ""} ${p.apellidos || ""}`.toLowerCase();
+    const exactos = lista.filter((p) => t(p).trim() === String(texto).toLowerCase().trim());
+    if (exactos.length !== 1)
+      return {
+        varios: lista.slice(0, 6).map((p) => ({
+          paciente_id: p.id,
+          nombre: nombreDe(p),
+          telefono: p.telefono,
+        })),
+        nota: "Hay más de uno. Pregúntale a la doctora cuál es, con nombre y teléfono.",
+      };
+    return { paciente: exactos[0] };
+  }
+  return { paciente: lista[0] };
+}
+
+/** El catálogo, para encontrar el tratamiento que dijo la doctora */
+let _catalogo = null;
+async function catalogo() {
+  if (!_catalogo)
+    _catalogo = await sbGet(
+      "catalogo_tratamientos",
+      "activo=is.true&select=id,nombre,nombre_en,codigo_cdt,categoria,precio,precio_seguro,minutos"
+    ).catch(() => []);
+  return _catalogo;
+}
+async function delCatalogo(texto) {
+  const cat = await catalogo();
+  const q = String(texto || "").toLowerCase().trim();
+  if (!q) return null;
+  return (
+    cat.find((c) => String(c.nombre || "").toLowerCase() === q) ||
+    cat.find((c) => String(c.codigo_cdt || "").toLowerCase() === q) ||
+    cat.find((c) => String(c.nombre || "").toLowerCase().includes(q)) ||
+    cat.find((c) => q.includes(String(c.nombre || "").toLowerCase())) ||
+    null
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LAS HERRAMIENTAS
+   ═══════════════════════════════════════════════════════════════════ */
+
+export const TOOLS_DOCTORA = [
+  /* ── la agenda ── */
+  {
+    name: "quien_viene",
+    description:
+      "Las citas de un día: quién viene, a qué hora, para qué, si confirmó, si ya llegó y si ya se cerró. Úsala para '¿quién viene hoy?', '¿cómo está el jueves?', '¿qué tengo mañana?'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        fecha: { type: "string", description: "2026-12-15. Si no dice, hoy." },
+      },
+    },
+  },
+  {
+    name: "buscar_paciente",
+    description:
+      "Abre el expediente: su teléfono, su plan con cada tratamiento y si ya está hecho, lo que debe, su aseguranza con lo que le queda del año, sus alergias y sus próximas citas. Úsala SIEMPRE antes de agendar, cobrar o tocar el plan de alguien.",
+    input_schema: {
+      type: "object",
+      properties: {
+        quien: { type: "string", description: "Nombre o teléfono, como lo dijo la doctora" },
+      },
+      required: ["quien"],
+    },
+  },
+  {
+    name: "agendar",
+    description:
+      "Pone una cita nueva. Si es un paciente que ya existe, pasa su paciente_id (el que te dio buscar_paciente). Si es alguien nuevo, pasa nombre y teléfono.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        nombre: { type: "string" },
+        telefono: { type: "string" },
+        fecha: { type: "string", description: "2026-12-15" },
+        hora: { type: "string", description: "13:00, en 24 horas" },
+        duracion_min: { type: "number", description: "Si no dice, 60" },
+        tratamiento: { type: "string" },
+        doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
+      },
+      required: ["fecha", "hora"],
+    },
+  },
+  {
+    name: "mover_cita",
+    description:
+      "Cambia una cita de día o de hora. No la cancela: la mueve. Primero consulta quien_viene o buscar_paciente para tener el cita_id.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cita_id: { type: "string" },
+        fecha: { type: "string" },
+        hora: { type: "string" },
+        motivo: { type: "string" },
+      },
+      required: ["cita_id"],
+    },
+  },
+  {
+    name: "cancelar_cita",
+    description:
+      "Cancela una cita. ANTES de usarla pregúntale a la doctora si está segura, y solo úsala cuando ya te dijo que sí.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cita_id: { type: "string" },
+        motivo: { type: "string" },
+        confirmado: {
+          type: "boolean",
+          description: "true solo si la doctora ya te dijo que sí en este chat",
+        },
+      },
+      required: ["cita_id", "confirmado"],
+    },
+  },
+  {
+    name: "estado_cita",
+    description:
+      "Mueve el estado de una cita: confirmada, ya llegó, ya se cerró, o no vino.",
+    input_schema: {
+      type: "object",
+      properties: {
+        cita_id: { type: "string" },
+        estado: { type: "string", enum: ["confirmada", "llego", "cerrada", "no_vino"] },
+      },
+      required: ["cita_id", "estado"],
+    },
+  },
+  {
+    name: "bloquear",
+    description:
+      "Aparta un rato en el que no se agenda nada: una comida, un curso, un día que no va. Para todo el día, deja las horas vacías.",
+    input_schema: {
+      type: "object",
+      properties: {
+        fecha: { type: "string" },
+        hora_ini: { type: "string" },
+        hora_fin: { type: "string" },
+        motivo: { type: "string" },
+        doctora: { type: "string" },
+      },
+      required: ["fecha"],
+    },
+  },
+
+  /* ── pacientes ── */
+  {
+    name: "alta_paciente",
+    description:
+      "Da de alta a un paciente nuevo. Lo mínimo es el nombre; el teléfono si lo tiene.",
+    input_schema: {
+      type: "object",
+      properties: {
+        nombre: { type: "string" },
+        apellidos: { type: "string" },
+        telefono: { type: "string" },
+        correo: { type: "string" },
+        nacimiento: { type: "string", description: "1996-11-16" },
+        idioma: { type: "string", enum: ["es", "en"] },
+        aseguradora: { type: "string" },
+      },
+      required: ["nombre"],
+    },
+  },
+
+  /* ── el plan y el odontograma ── */
+  {
+    name: "al_plan",
+    description:
+      "Agrega un tratamiento al plan de un paciente, con su diente. Si no tiene plan, se le abre uno. El código de la aseguranza y el nombre en inglés salen solos del catálogo.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        tratamiento: { type: "string", description: "Como lo dice la doctora: 'resina de tres caras'" },
+        diente: { type: "string", description: "En FDI: 46" },
+        caras: { type: "string", description: "OMD, oclusal, mesial…" },
+        precio: { type: "number", description: "Solo si la doctora lo dijo; si no, el del catálogo" },
+      },
+      required: ["paciente_id", "tratamiento"],
+    },
+  },
+  {
+    name: "marcar_hecho",
+    description:
+      "Marca un tratamiento como terminado HOY. Eso lo mete a lo que el paciente debe y, si va por aseguranza, lo mete al claim de este mes con la fecha de hoy.",
+    input_schema: {
+      type: "object",
+      properties: {
+        tratamiento_id: { type: "string" },
+        fecha: { type: "string", description: "Solo si se hizo otro día. Nunca una fecha futura." },
+      },
+      required: ["tratamiento_id"],
+    },
+  },
+  {
+    name: "quitar_del_plan",
+    description:
+      "Quita un tratamiento del plan. ANTES pregúntale a la doctora si está segura.",
+    input_schema: {
+      type: "object",
+      properties: {
+        tratamiento_id: { type: "string" },
+        confirmado: { type: "boolean" },
+      },
+      required: ["tratamiento_id", "confirmado"],
+    },
+  },
+
+  /* ── el dinero ── */
+  {
+    name: "registrar_pago",
+    description:
+      "Apunta un cobro: cuánto, de quién y cómo pagó. 'Hoy le cobré 200 pesos en efectivo a Adriana'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        monto: { type: "number" },
+        moneda: { type: "string", enum: ["MXN", "USD"] },
+        metodo: { type: "string", description: "efectivo, tarjeta, transferencia, Clip, Zelle, cheque" },
+        concepto: { type: "string" },
+        fecha: { type: "string", description: "Si no dice, hoy. Nunca una fecha futura." },
+      },
+      required: ["monto"],
+    },
+  },
+  {
+    name: "quien_debe",
+    description: "Los pacientes que deben: cuánto y desde cuándo.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "corte_del_dia",
+    description:
+      "Cuánto entró un día, por dónde (efectivo, tarjeta, transferencia) y si cuadra con el corte de la terminal.",
+    input_schema: {
+      type: "object",
+      properties: { fecha: { type: "string", description: "Si no dice, hoy" } },
+    },
+  },
+
+  /* ── las aseguranzas ── */
+  {
+    name: "aseguranza",
+    description:
+      "Lo de la aseguranza de un paciente: cuánto le queda del año, su deducible, y lo que pondría por un tratamiento si la doctora lo pregunta.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        tratamiento: { type: "string", description: "Si pregunta cuánto pondrían por algo en concreto" },
+      },
+      required: ["paciente_id"],
+    },
+  },
+  {
+    name: "claims",
+    description:
+      "El estado de los claims: los que se están juntando, los listos, los que llevan mucho esperando y los que no pagaron. Si le pasas un paciente, solo los de él.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        atorados: { type: "boolean", description: "true para solo los que llevan más de 45 días" },
+      },
+    },
+  },
+  {
+    name: "mover_claim",
+    description:
+      "Marca un claim como listo para mandar, como enviado, o apunta que ya lo pagaron.",
+    input_schema: {
+      type: "object",
+      properties: {
+        claim_id: { type: "string" },
+        estado: { type: "string", enum: ["listo", "enviado", "pagado"] },
+        cheque_folio: { type: "string" },
+        cheque_monto: { type: "number" },
+      },
+      required: ["claim_id", "estado"],
+    },
+  },
+
+  /* ── insumos ── */
+  {
+    name: "insumos",
+    description:
+      "Lo que hay que reponer, o apunta una compra o una entrada de material.",
+    input_schema: {
+      type: "object",
+      properties: {
+        que: { type: "string", enum: ["faltantes", "entrada"] },
+        insumo: { type: "string" },
+        cantidad: { type: "number" },
+        costo: { type: "number" },
+      },
+    },
+  },
+
+  /* ── las fotos ── */
+  {
+    name: "guardar_radiografia",
+    description:
+      "Archiva en el expediente la radiografía que la doctora acaba de mandar. Necesitas saber de qué paciente es: si no lo dijo, pregúntale primero. El diente va en FDI.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        diente: { type: "string", description: "46. Si no se sabe, déjalo vacío." },
+        fecha: { type: "string", description: "El día en que se tomó. Si no dice, hoy." },
+      },
+      required: ["paciente_id"],
+    },
+  },
+  {
+    name: "guardar_corte_terminal",
+    description:
+      "Guarda el corte de la terminal que la doctora acaba de mandar y lo compara contra los cobros de ese día. Úsala solo si la lectura de la foto quedó incompleta y la doctora ya te dio los datos que faltaban.",
+    input_schema: {
+      type: "object",
+      properties: {
+        fecha: { type: "string" },
+        bruto: { type: "number" },
+        movimientos: { type: "number" },
+        comision: { type: "number" },
+        neto: { type: "number" },
+        banco: { type: "string" },
+      },
+    },
+  },
+
+  /* ── documentos y mensajes al paciente ── */
+  {
+    name: "mandar_al_paciente",
+    description:
+      "Le manda por WhatsApp al paciente su consentimiento, las indicaciones de antes o las de después de un tratamiento, o un recado de la doctora.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        que: {
+          type: "string",
+          enum: ["consentimiento", "indicaciones_antes", "indicaciones_despues", "recado"],
+        },
+        texto: { type: "string", description: "Para el recado: lo que quiere decirle" },
+      },
+      required: ["paciente_id", "que"],
+    },
+  },
+];
+
+/* ═══════════════════════════════════════════════════════════════════
+   QUÉ HACE CADA UNA
+   ═══════════════════════════════════════════════════════════════════ */
+
+export async function ejecutaDoctora(nombre, args, quien, ctx) {
+  const salida = await corre(nombre, args, quien, ctx || {});
+  await bitacora(quien, nombre, args, typeof salida === "string" ? salida : JSON.stringify(salida));
+  return typeof salida === "string" ? salida : JSON.stringify(salida);
+}
+
+async function corre(nombre, a, quien, ctx) {
+  const { enviar, chat } = ctx;
+  const puede = (q) => !quien?.puede || quien.puede.includes(q);
+
+  try {
+    /* ── agenda ── */
+    if (nombre === "quien_viene") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const f = a.fecha || hoy();
+      const citas = await sbGet(
+        "citas_v2",
+        `fecha=eq.${f}&estado=neq.cancelada&order=hora&limit=40`
+      );
+      if (!citas.length) return JSON.stringify({ fecha: f, citas: [], nota: "Ese día no hay nada agendado." });
+      return {
+        fecha: f,
+        dia: agenda.fechaEnPalabras(f),
+        citas: citas.map((c) => ({
+          cita_id: c.id,
+          paciente_id: c.paciente_id,
+          hora: agenda.horaEnPalabras(c.hora),
+          quien: c.nombre,
+          que: c.tratamiento,
+          doctora: c.doctora,
+          estado: c.estado,
+          llego: !!c.llego_en,
+          cerrada: !!c.cerrada_en,
+        })),
+      };
+    }
+
+    if (nombre === "buscar_paciente") {
+      const r = await unPaciente(a.quien);
+      if (r.error || r.varios) return r;
+      return await resumenPaciente(r.paciente.id);
+    }
+
+    if (nombre === "agendar") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      if (a.fecha < hoy())
+        return "Esa fecha ya pasó. Pregúntale a la doctora qué día quiere.";
+      const dur = Number(a.duracion_min) || 60;
+      const libre = await agenda.sigueLibre({
+        fecha: a.fecha, hora: a.hora, duracion: dur,
+        doctora: a.doctora || "itzel",
+      });
+      let nota = null;
+      if (!libre) {
+        // la doctora manda: si quiere encimar, se encima, pero se le dice
+        nota = "Ojo: ese horario choca con algo que ya había. La cita quedó de todos modos.";
+      }
+      let pac = null;
+      if (a.paciente_id) [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
+      const cita = await sbPost("citas_v2", {
+        paciente_id: a.paciente_id || null,
+        nombre: a.nombre || nombreDe(pac) || "Sin nombre",
+        telefono: a.telefono || pac?.telefono || null,
+        fecha: a.fecha, hora: a.hora,
+        duracion_min: dur,
+        tratamiento: a.tratamiento || "Por definir",
+        estado: "confirmada",
+        doctora: a.doctora || "itzel",
+        creada_por: "whatsapp-doctora",
+        notas: `Agendada por ${quien?.nombre || "la doctora"} por WhatsApp`,
+      });
+      return {
+        hecho: true, cita_id: cita.id,
+        cuando: `${agenda.fechaEnPalabras(a.fecha)} a las ${agenda.horaEnPalabras(a.hora)}`,
+        quien: cita.nombre, nota,
+      };
+    }
+
+    if (nombre === "mover_cita") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const vieja = await agenda.citaPorId(a.cita_id);
+      if (!vieja) return "No encontré esa cita.";
+      if (a.fecha && a.fecha < hoy()) return "Esa fecha ya pasó.";
+      const cita = await sbPatch("citas_v2", `id=eq.${a.cita_id}`, {
+        fecha: a.fecha || vieja.fecha,
+        hora: a.hora || vieja.hora,
+        estado: "confirmada",
+        movida_en: new Date().toISOString(),
+        notas: [vieja.notas, a.motivo].filter(Boolean).join(" · ") || null,
+      });
+      return {
+        hecho: true,
+        antes: `${agenda.fechaEnPalabras(vieja.fecha)} a las ${agenda.horaEnPalabras(vieja.hora)}`,
+        ahora: `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`,
+        quien: cita.nombre,
+        avisarle: "Pregúntale a la doctora si quiere que le avise al paciente.",
+      };
+    }
+
+    if (nombre === "cancelar_cita") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      if (!a.confirmado)
+        return "Antes de cancelar, pregúntale a la doctora si está segura. Dile qué cita es y espera su respuesta.";
+      const vieja = await agenda.citaPorId(a.cita_id);
+      if (!vieja) return "No encontré esa cita.";
+      await agenda.cancelar(a.cita_id, a.motivo || "cancelada por la doctora por WhatsApp");
+      return {
+        hecho: true,
+        quien: vieja.nombre,
+        era: `${agenda.fechaEnPalabras(vieja.fecha)} a las ${agenda.horaEnPalabras(vieja.hora)}`,
+      };
+    }
+
+    if (nombre === "estado_cita") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const ahora = new Date().toISOString();
+      const campos = {
+        confirmada: { estado: "confirmada", confirmada_en: ahora, confirmada_por: "doctora" },
+        llego: { llego_en: ahora },
+        cerrada: { cerrada_en: ahora, estado: "completada" },
+        no_vino: { estado: "no_asistio", falto_en: ahora },
+      }[a.estado];
+      if (!campos) return "Ese estado no existe.";
+      const c = await sbPatch("citas_v2", `id=eq.${a.cita_id}`, campos);
+      if (a.estado === "cerrada" && c.paciente_id)
+        await sbPatch("pacientes_v2", `id=eq.${c.paciente_id}`, { ultima_visita: hoy() }).catch(() => {});
+      return { hecho: true, quien: c.nombre, estado: a.estado };
+    }
+
+    if (nombre === "bloquear") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const todoElDia = !a.hora_ini && !a.hora_fin;
+      const b = await sbPost("agenda_bloqueos_v2", {
+        fecha: a.fecha,
+        hora_ini: a.hora_ini || null,
+        hora_fin: a.hora_fin || null,
+        todo_el_dia: todoElDia,
+        motivo: a.motivo || "Bloqueado por la doctora",
+        doctora: a.doctora || null,
+        duro: true,
+      });
+      return {
+        hecho: true, bloqueo_id: b.id,
+        cuando: todoElDia
+          ? `todo el ${agenda.fechaEnPalabras(a.fecha)}`
+          : `el ${agenda.fechaEnPalabras(a.fecha)} de ${agenda.horaEnPalabras(a.hora_ini)} a ${agenda.horaEnPalabras(a.hora_fin)}`,
+      };
+    }
+
+    /* ── pacientes ── */
+    if (nombre === "alta_paciente") {
+      if (!puede("pacientes")) return "No tienes permiso para dar de alta.";
+      const ya = a.telefono ? await buscaPacientes(a.telefono) : [];
+      if (ya.length)
+        return {
+          ya_existia: true,
+          paciente_id: ya[0].id,
+          nombre: nombreDe(ya[0]),
+          nota: "Ese teléfono ya está en un expediente. No abrí otro.",
+        };
+      const p = await sbPost("pacientes_v2", {
+        nombre: a.nombre,
+        apellidos: a.apellidos || null,
+        telefono: a.telefono || null,
+        correo: a.correo || null,
+        fecha_nacimiento: a.nacimiento || null,
+        idioma: a.idioma || "es",
+        tiene_seguro: !!a.aseguradora,
+        creado_por: "whatsapp-doctora",
+      });
+      if (a.aseguradora)
+        await sbPost("seguros_v2", { paciente_id: p.id, aseguradora: a.aseguradora }).catch(() => {});
+      return { hecho: true, paciente_id: p.id, nombre: nombreDe(p) };
+    }
+
+    /* ── el plan ── */
+    if (nombre === "al_plan") {
+      if (!puede("plan")) return "No tienes permiso para el plan.";
+      const cat = await delCatalogo(a.tratamiento);
+      let [plan] = await sbGet(
+        "planes_v2",
+        `paciente_id=eq.${a.paciente_id}&estado=eq.activo&order=created_at.desc&limit=1`
+      ).catch(() => []);
+      const [seg] = await sbGet(
+        "seguros_v2", `paciente_id=eq.${a.paciente_id}&limit=1`
+      ).catch(() => []);
+      if (!plan) {
+        plan = await sbPost("planes_v2", {
+          paciente_id: a.paciente_id,
+          titulo: "Plan de tratamiento",
+          estado: "activo",
+          es_seguro: !!seg,
+          moneda: "MXN",
+          fecha_inicio: hoy(),
+        });
+      }
+      const precio =
+        Number(a.precio) ||
+        (plan.es_seguro && cat?.precio_seguro ? Number(cat.precio_seguro) : Number(cat?.precio)) ||
+        null;
+      const t = await sbPost("tratamientos_v2", {
+        plan_id: plan.id,
+        catalogo_id: cat?.id || null,
+        codigo_cdt: cat?.codigo_cdt || null,
+        nombre: cat?.nombre || a.tratamiento,
+        categoria: cat?.categoria || null,
+        pieza: a.diente || null,
+        pieza_universal: universalDe(a.diente) || null,
+        superficies: a.caras || null,
+        precio,
+        completado: false,
+      });
+      return {
+        hecho: true,
+        tratamiento_id: t.id,
+        que: t.nombre,
+        diente: a.diente || null,
+        precio,
+        codigo: cat?.codigo_cdt || null,
+        sin_codigo: cat ? !cat.codigo_cdt : true,
+        nota: !cat
+          ? "Ese tratamiento no está en el catálogo: lo puse con el nombre tal cual y sin precio. Dile a la doctora."
+          : !cat.codigo_cdt
+          ? "Ese tratamiento todavía no tiene código CDT en el catálogo. Dile a la doctora, porque sin código el claim sale incompleto."
+          : null,
+      };
+    }
+
+    if (nombre === "marcar_hecho") {
+      if (!puede("plan")) return "No tienes permiso para el plan.";
+      const f = a.fecha || hoy();
+      if (f > hoy())
+        return "No puedo poner una fecha futura en un tratamiento. Si ya se hizo, es de hoy o de antes.";
+      const [t] = await sbGet("tratamientos_v2", `id=eq.${a.tratamiento_id}`);
+      if (!t) return "No encontré ese tratamiento.";
+      await sbPatch("tratamientos_v2", `id=eq.${a.tratamiento_id}`, {
+        completado: true, fecha_terminado: f, fecha_completado: f,
+      });
+      const [plan] = await sbGet("planes_v2", `id=eq.${t.plan_id}`).catch(() => []);
+      if (plan?.paciente_id)
+        await sbPatch("pacientes_v2", `id=eq.${plan.paciente_id}`, { ultima_visita: f }).catch(() => {});
+      const claim = await alClaim(t, plan, f);
+      return {
+        hecho: true, que: t.nombre, diente: t.pieza || null, fecha: f,
+        entro_al_claim: !!claim,
+        claim: claim ? { claim_id: claim.claim_id, periodo: claim.periodo, aseguradora: claim.aseguradora } : null,
+      };
+    }
+
+    if (nombre === "quitar_del_plan") {
+      if (!puede("plan")) return "No tienes permiso para el plan.";
+      if (!a.confirmado)
+        return "Antes de quitarlo, pregúntale a la doctora si está segura. Dile cuál es y espera su respuesta.";
+      const [t] = await sbGet("tratamientos_v2", `id=eq.${a.tratamiento_id}`);
+      if (!t) return "No encontré ese tratamiento.";
+      if (t.claim_id && t.reclamo_estado && t.reclamo_estado !== "no_pagado")
+        return "Ese tratamiento ya va en un claim enviado. No lo quito: avísale a la doctora que primero hay que sacarlo del claim desde el portal.";
+      await sbDelete("claim_lineas_v2", `tratamiento_id=eq.${a.tratamiento_id}`).catch(() => {});
+      await sbDelete("tratamientos_v2", `id=eq.${a.tratamiento_id}`);
+      return { hecho: true, que: t.nombre };
+    }
+
+    /* ── el dinero ── */
+    if (nombre === "registrar_pago") {
+      if (!puede("dinero")) return "No tienes permiso para el dinero.";
+      const f = a.fecha || hoy();
+      if (f > hoy()) return "No puedo apuntar un cobro con fecha futura.";
+      let plan = null;
+      if (a.paciente_id)
+        [plan] = await sbGet(
+          "planes_v2", `paciente_id=eq.${a.paciente_id}&estado=eq.activo&limit=1`
+        ).catch(() => []);
+      const p = await sbPost("pagos_v2", {
+        paciente_id: a.paciente_id || null,
+        plan_id: plan?.id || null,
+        monto: Number(a.monto),
+        moneda: a.moneda || "MXN",
+        metodo: a.metodo || "efectivo",
+        concepto: a.concepto || null,
+        fecha: f,
+        origen: "paciente",
+        registrado_por: "whatsapp-doctora",
+      });
+      let debe = null;
+      if (a.paciente_id) {
+        const r = await resumenPaciente(a.paciente_id);
+        debe = r?.debe ?? null;
+      }
+      return { hecho: true, pago_id: p.id, monto: p.monto, moneda: p.moneda, metodo: p.metodo, le_queda_debiendo: debe };
+    }
+
+    if (nombre === "quien_debe") {
+      if (!puede("dinero")) return "No tienes permiso para el dinero.";
+      const [planes, pacs] = await Promise.all([
+        sbGet("planes_v2", "select=id,paciente_id,titulo&limit=500").catch(() => []),
+        sbGet("pacientes_v2", "select=id,nombre,apellidos&limit=1000").catch(() => []),
+      ]);
+      const nom = {}; pacs.forEach((p) => (nom[p.id] = nombreDe(p)));
+      const [trats, pagos] = await Promise.all([
+        sbGet("tratamientos_v2", "completado=is.true&select=plan_id,precio,fecha_terminado&limit=2000").catch(() => []),
+        sbGet("pagos_v2", "select=plan_id,paciente_id,monto&limit=2000").catch(() => []),
+      ]);
+      const porPac = {};
+      for (const pl of planes) {
+        const h = trats.filter((t) => t.plan_id === pl.id);
+        // mismos pagos que cuenta el portal: los de este plan y los sueltos
+        const g = pagos.filter((x) => x.plan_id === pl.id ||
+          (!x.plan_id && x.paciente_id === pl.paciente_id));
+        const d = h.reduce((s, t) => s + (Number(t.precio) || 0), 0) -
+                  g.reduce((s, x) => s + (Number(x.monto) || 0), 0);
+        if (d > 1) {
+          const ult = h.map((t) => t.fecha_terminado).filter(Boolean).sort().slice(-1)[0];
+          porPac[pl.paciente_id] = {
+            paciente_id: pl.paciente_id,
+            nombre: nom[pl.paciente_id] || "—",
+            debe: Math.round(d),
+            desde: ult || null,
+          };
+        }
+      }
+      const lista = Object.values(porPac).sort((x, y) => y.debe - x.debe).slice(0, 15);
+      return { cuantos: lista.length, total: lista.reduce((s, x) => s + x.debe, 0), pacientes: lista };
+    }
+
+    if (nombre === "corte_del_dia") {
+      if (!puede("dinero")) return "No tienes permiso para el dinero.";
+      const f = a.fecha || hoy();
+      const [pagos, cortes] = await Promise.all([
+        sbGet("pagos_v2", `fecha=eq.${f}&select=monto,moneda,tipo_cambio,metodo,concepto`).catch(() => []),
+        sbGet("cortes_terminal_v2", `fecha=eq.${f}`).catch(() => []),
+      ]);
+      const mxn = (p) =>
+        p.moneda === "USD" ? (Number(p.monto) || 0) * (Number(p.tipo_cambio) || 18) : Number(p.monto) || 0;
+      const porMetodo = {};
+      for (const p of pagos) {
+        const k = p.metodo || "sin especificar";
+        porMetodo[k] = (porMetodo[k] || 0) + mxn(p);
+      }
+      const total = pagos.reduce((s, p) => s + mxn(p), 0);
+      const conTarjeta = pagos.filter((p) => /tarjeta|terminal|bbva/i.test(p.metodo || ""))
+        .reduce((s, p) => s + mxn(p), 0);
+      return {
+        fecha: f, dia: agenda.fechaEnPalabras(f),
+        total: Math.round(total), cobros: pagos.length,
+        por_metodo: Object.fromEntries(Object.entries(porMetodo).map(([k, v]) => [k, Math.round(v)])),
+        corte_terminal: cortes[0]
+          ? {
+              bruto: cortes[0].bruto, movimientos: cortes[0].movimientos,
+              registrado_con_tarjeta: Math.round(conTarjeta),
+              diferencia: Math.round((Number(cortes[0].bruto) || 0) - conTarjeta),
+            }
+          : null,
+      };
+    }
+
+    /* ── aseguranzas ── */
+    if (nombre === "aseguranza") {
+      if (!puede("seguros")) return "No tienes permiso para las aseguranzas.";
+      const [seg] = await sbGet(
+        "seguros_v2", `paciente_id=eq.${a.paciente_id}&order=created_at.desc&limit=1`
+      ).catch(() => []);
+      if (!seg) return "Ese paciente no tiene aseguranza capturada.";
+      const reglas = seg.aseguradora
+        ? await sbGet(
+            "reglas_aseguradora_v2",
+            `aseguradora=ilike.${encodeURIComponent(seg.aseguradora)}&activa=is.true`
+          ).catch(() => [])
+        : [];
+      const base = {
+        aseguradora: seg.aseguradora,
+        le_queda_del_ano: seg.max_anual_restante,
+        maximo_anual: seg.max_anual,
+        deducible_por_cubrir: Math.max(0, (Number(seg.deducible) || 0) - (Number(seg.deducible_usado) || 0)),
+        cubre: {
+          preventivo: seg.pct_preventivo, basico: seg.pct_basico,
+          mayor: seg.pct_mayor, ortodoncia: seg.pct_ortodoncia,
+        },
+        reglas: reglas.map((r) => r.regla),
+        notas: seg.notas_importantes || null,
+      };
+      if (!a.tratamiento) return base;
+      const cat = await delCatalogo(a.tratamiento);
+      if (!cat) return { ...base, nota: `No encontré "${a.tratamiento}" en el catálogo.` };
+      const grupo = grupoDe(cat);
+      const pct = Number({ preventivo: seg.pct_preventivo, basico: seg.pct_basico,
+                           mayor: seg.pct_mayor, ortodoncia: seg.pct_ortodoncia }[grupo]) || 0;
+      if (!pct)
+        return { ...base, nota: `Su póliza no tiene capturado el porcentaje de lo ${grupo}. No puedo decir cuánto pondría.` };
+      return {
+        ...base,
+        para: cat.nombre, codigo: cat.codigo_cdt, grupo,
+        cubre_este: pct + "%",
+        nota: "Es un estimado con lo que está capturado de su póliza. No se lo prometas al paciente.",
+      };
+    }
+
+    if (nombre === "claims") {
+      if (!puede("seguros")) return "No tienes permiso para las aseguranzas.";
+      const q = a.paciente_id ? `paciente_id=eq.${a.paciente_id}&` : "";
+      const cs = await sbGet("claims_tablero_v2", `${q}order=periodo.desc&limit=100`).catch(() => []);
+      const filtra = a.atorados ? cs.filter((c) => (c.dias_esperando || 0) > 45) : cs;
+      const noPag = await sbGet(
+        "claims_por_cobrar_v2", "estado_linea=eq.no_pagado&limit=40"
+      ).catch(() => []);
+      return {
+        juntandose: cs.filter((c) => c.estado === "borrador").length,
+        listos: cs.filter((c) => c.estado === "listo").length,
+        esperando: cs.filter((c) => c.estado === "enviado").length,
+        atorados: cs.filter((c) => (c.dias_esperando || 0) > 45).length,
+        claims: filtra.slice(0, 15).map((c) => ({
+          claim_id: c.id, paciente: c.paciente, aseguradora: c.aseguradora,
+          periodo: c.periodo, estado: c.estado, monto: c.total_cobrado,
+          dias_esperando: c.dias_esperando, renglones: c.lineas,
+        })),
+        no_pagaron: noPag.slice(0, 10).map((l) => ({
+          paciente: l.paciente, que: l.descripcion, codigo: l.codigo_cdt,
+          monto: l.monto_cobrado, motivo: l.motivo,
+          le_toca_a: l.quien_paga === "consultorio" ? "corregir y reenviar" : "el paciente",
+        })),
+      };
+    }
+
+    if (nombre === "mover_claim") {
+      if (!puede("seguros")) return "No tienes permiso para las aseguranzas.";
+      const ahora = new Date().toISOString();
+      const campos =
+        a.estado === "listo" ? { estado: "listo" }
+        : a.estado === "enviado" ? { estado: "enviado", enviado_at: ahora, enviado_a: "Med-Bill" }
+        : { estado: "pagado", pagado_at: ahora,
+            cheque_folio: a.cheque_folio || null, cheque_monto: a.cheque_monto || null };
+      const c = await sbPatch("claims_v2", `id=eq.${a.claim_id}`, campos);
+      if (a.estado === "enviado")
+        await sbPatch("claim_lineas_v2", `claim_id=eq.${a.claim_id}&estado=eq.en_claim`,
+          { estado: "enviado" }).catch(() => {});
+      if (a.estado === "pagado")
+        return {
+          hecho: true, estado: a.estado,
+          nota: "Lo marqué pagado completo. Si no pagaron algún renglón, eso se captura en el portal con su motivo.",
+        };
+      return { hecho: true, estado: c.estado };
+    }
+
+    /* ── insumos ── */
+    if (nombre === "insumos") {
+      if (!puede("insumos")) return "No tienes permiso para los insumos.";
+      if (a.que === "entrada") {
+        if (!a.insumo) return "¿Qué insumo entró?";
+        const e = await sbPost("insumos_movimientos_v2", {
+          insumo: a.insumo, cantidad: Number(a.cantidad) || 1,
+          costo: Number(a.costo) || null, tipo: "entrada", fecha: hoy(),
+          registrado_por: "whatsapp-doctora",
+        }).catch(() => null);
+        if (!e) return "Todavía no tienes el módulo de insumos en la base. Avísale a la doctora.";
+        return { hecho: true, insumo: a.insumo, cantidad: e.cantidad };
+      }
+      const faltan = await sbGet("insumos_v2", "order=existencia&limit=40").catch(() => null);
+      if (!faltan) return "Todavía no tienes el módulo de insumos en la base.";
+      const bajos = faltan.filter((i) => Number(i.existencia) <= Number(i.minimo || 0));
+      return {
+        hay_que_reponer: bajos.length,
+        insumos: bajos.slice(0, 15).map((i) => ({
+          insumo: i.nombre, quedan: i.existencia, minimo: i.minimo,
+        })),
+      };
+    }
+
+    /* ── las fotos ── */
+    if (nombre === "guardar_radiografia") {
+      if (!puede("documentos")) return "No tienes permiso para los documentos.";
+      const foto = chat?.ultimaFoto;
+      if (!foto) return "No tengo una foto reciente. Pídele que la vuelva a mandar.";
+      if (foto.lectura?.tipo !== "radiografia")
+        return "La última foto no es una radiografía. Pídele que la vuelva a mandar.";
+      return await vision.guardaRadiografia(foto.lectura, foto.url, {
+        paciente_id: a.paciente_id, diente: a.diente, fecha: a.fecha,
+      });
+    }
+
+    if (nombre === "guardar_corte_terminal") {
+      if (!puede("dinero")) return "No tienes permiso para el dinero.";
+      const foto = chat?.ultimaFoto;
+      const lectura = {
+        ...(foto?.lectura?.tipo === "corte_terminal" ? foto.lectura : {}),
+        ...(a.fecha != null ? { fecha: a.fecha } : {}),
+        ...(a.bruto != null ? { bruto: a.bruto } : {}),
+        ...(a.movimientos != null ? { movimientos: a.movimientos } : {}),
+        ...(a.comision != null ? { comision: a.comision } : {}),
+        ...(a.neto != null ? { neto: a.neto } : {}),
+        ...(a.banco ? { banco: a.banco } : {}),
+        seguro: true,
+      };
+      if (!lectura.bruto) return "Falta el total del corte. Pregúnteselo.";
+      return await vision.guardaCorte(lectura, foto?.url || null);
+    }
+
+    /* ── mandarle algo al paciente ── */
+    if (nombre === "mandar_al_paciente") {
+      if (!puede("documentos")) return "No tienes permiso para mandar documentos.";
+      const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
+      if (!pac) return "No encontré a ese paciente.";
+      if (!pac.telefono) return `${nombreDe(pac)} no tiene teléfono en su expediente.`;
+      const textos = {
+        consentimiento:
+          "Hola 🙂 Soy Isabella, del consultorio de la Dra. Itzel Gallegos. Antes de tu tratamiento necesitamos tu consentimiento informado. Te lo comparto aquí para que lo leas con calma; cualquier duda me dices y la doctora te la resuelve.",
+        indicaciones_antes:
+          "Hola 🙂 Soy Isabella. Te paso las indicaciones para antes de tu cita: desayuna normal (salvo que la doctora te haya dicho otra cosa), tómate tus medicamentos de siempre, y si te indicaron antibiótico, empiézalo a la hora que te dijo la doctora. Llega 10 minutos antes.",
+        indicaciones_despues:
+          "Hola 🙂 Soy Isabella. Te paso las indicaciones para después de tu tratamiento: no te enjuagues fuerte las primeras horas, come del lado contrario y algo blando el día de hoy, y si te recetaron algo, tómalo como te lo indicó la doctora. Si tienes dolor que no cede o se te hincha, escríbeme.",
+        recado: a.texto || "",
+      };
+      if (a.que === "recado" && !a.texto) return "¿Qué quiere que le diga? Pregúntaselo.";
+      const cuerpo = textos[a.que];
+      if (!cuerpo) return "No sé qué mandarle.";
+      const mandado = await enviar(agenda.diezDigitos(pac.telefono).length === 10
+        ? "521" + agenda.diezDigitos(pac.telefono) : pac.telefono, cuerpo);
+      if (!mandado)
+        return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada. Dile a la doctora.";
+      await sbPost("mensajes_v2", {
+        paciente_id: pac.id, telefono: pac.telefono, nombre: nombreDe(pac),
+        direccion: "salida", cuerpo, origen: "whatsapp-doctora",
+      }).catch(() => {});
+      return { hecho: true, a: nombreDe(pac), que: a.que };
+    }
+
+    return "Esa herramienta no existe.";
+  } catch (e) {
+    console.error("Herramienta de doctora", nombre, "falló:", e.message);
+    return `No pude hacerlo: ${e.message.slice(0, 160)}. Dile a la doctora que lo intente desde el portal.`;
+  }
+}
+
+/* ── el grupo de cobertura, igual que en el portal ── */
+function grupoDe(c) {
+  const texto = String(c.categoria || "").toLowerCase();
+  if (/prevent|limpieza|profilax|diagn|radiog|fluor|sellad/.test(texto)) return "preventivo";
+  if (/ortod|aline|bracket/.test(texto)) return "ortodoncia";
+  if (/mayor|corona|puente|endo|implant|protes|prótes|cirug/.test(texto)) return "mayor";
+  if (/basic|básic|resina|amalgama|extrac|perio/.test(texto)) return "basico";
+  const n = parseInt(String(c.codigo_cdt || "").replace(/\D/g, ""), 10);
+  if (!n) return "basico";
+  if (n < 2000) return "preventivo";
+  if (n < 2800) return "basico";
+  if (n < 4000) return "mayor";
+  if (n < 5000) return "basico";
+  if (n < 8000) return "mayor";
+  if (n < 9000) return "ortodoncia";
+  return "basico";
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   EL CLAIM SE ARMA SOLO
+   Igual que en el portal: al marcar hecho, el renglón cae en el claim
+   del mes con la fecha del día en que se hizo. Esa fecha no se cambia.
+   ══════════════════════════════════════════════════════════════════ */
+export async function alClaim(t, plan, fecha) {
+  if (!plan || plan.es_seguro === false) return null;
+  if (t.claim_id) return null;
+  const [seg] = await sbGet(
+    "seguros_v2", `paciente_id=eq.${plan.paciente_id}&order=created_at.desc&limit=1`
+  ).catch(() => []);
+  if (!seg) return null;
+  if (/paciente/i.test(String(seg.quien_paga || "al consultorio"))) return null;
+  const periodo = String(fecha).slice(0, 7);
+  const aseg = seg.aseguradora || "";
+  try {
+    let [claim] = await sbGet(
+      "claims_v2",
+      `paciente_id=eq.${plan.paciente_id}&periodo=eq.${periodo}` +
+        `&aseguradora=${aseg ? "eq." + encodeURIComponent(aseg) : "is.null"}&limit=1`
+    ).catch(() => []);
+    if (claim && (claim.estado === "enviado" || claim.estado === "pagado")) claim = null;
+    if (!claim) {
+      claim = await sbPost("claims_v2", {
+        paciente_id: plan.paciente_id, seguro_id: seg.id || null,
+        aseguradora: aseg || null, periodo, estado: "borrador",
+      });
+      for (const tipo of ["claim", "panoramica", "antes_despues", "records"])
+        await sbPost("claim_docs_v2", { claim_id: claim.id, tipo, listo: false }).catch(() => {});
+    }
+    const cat = (await catalogo()).find((c) => c.id === t.catalogo_id) || null;
+    const uni = universalDe(t.pieza);
+    const tc = Number(plan.tipo_cambio) || 20;
+    const enUSD = plan.moneda === "USD" ? Number(t.precio) || 0 : (Number(t.precio) || 0) / tc;
+    await sbPost("claim_lineas_v2", {
+      claim_id: claim.id, tratamiento_id: t.id,
+      codigo_cdt: t.codigo_cdt || cat?.codigo_cdt || null,
+      descripcion: t.nombre, descripcion_en: cat?.nombre_en || null,
+      pieza_fdi: t.pieza || null, pieza_universal: uni || null,
+      superficies: t.superficies || null,
+      fecha_servicio: fecha,
+      monto_cobrado: Math.round(enUSD * 100) / 100,
+      estado: "en_claim",
+    });
+    await sbPatch("tratamientos_v2", `id=eq.${t.id}`, {
+      claim_id: claim.id, pieza_universal: uni || null,
+    }).catch(() => {});
+    return { claim_id: claim.id, periodo, aseguradora: aseg };
+  } catch (e) {
+    console.error("No pude armar el claim desde WhatsApp:", e.message);
+    return null;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   LO QUE SABE ISABELLA CUANDO HABLA CON LA DOCTORA
+   ══════════════════════════════════════════════════════════════════ */
+export function promptDoctora(quien) {
+  return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
+
+# Cómo le hablas
+- Como una asistente que ya entendió: corta, concreta y sin rodeos. 1 a 3 frases.
+- Nada de "¿en qué más te puedo ayudar?", nada de explicarle cómo funciona el sistema por dentro.
+- Cuando haces algo, dile qué quedó, en una frase. Ejemplo: "Listo, Adriana el jueves 18 a la 1:00. Le avisas tú o le aviso yo?"
+- Si algo no cuadra, dilo de frente en vez de adivinar.
+- Puede escribirte de corrido y con errores. Entiéndele.
+
+# Lo que puedes hacer
+Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de cada paciente, los cobros, las aseguranzas y los claims, los insumos, y mandarle cosas al paciente por WhatsApp. Todo lo que haces cae en el mismo sistema que ve en el portal.
+
+# Cómo trabajas
+- **Antes de tocar a un paciente, búscalo** con buscar_paciente. De ahí sacas su paciente_id, su plan y sus tratamientos con su id. Nunca inventes un id.
+- **Si hay más de un paciente con ese nombre**, pregúntale cuál, con el nombre completo y el teléfono. Nunca escojas tú.
+- **Solo cancelar una cita y quitar algo del plan se preguntan antes.** Todo lo demás se hace y se avisa. No le pidas confirmación para agendar, mover, cobrar, marcar hecho ni para agregar al plan.
+- **Las fechas no se inventan.** Un tratamiento se marca hecho el día en que se hizo. Si te dice "esto fue el martes", usa esa fecha. Nunca una fecha futura, y nunca una fecha distinta a la real para que caiga en otro mes o en otro claim: si te lo pide, dile que no puedes y por qué.
+- Cuando marcas un tratamiento como hecho y el paciente va por aseguranza, el renglón entra solo al claim del mes. Si eso pasa, dilo en media frase: "y ya entró al claim de diciembre".
+- Si un tratamiento no tiene código CDT, dile, porque sin código el claim sale incompleto.
+- De lo que cubre una aseguranza, da lo que está capturado y nada más. Nunca le prometas al paciente lo que va a cubrir.
+- Para mandarle algo a un paciente usa mandar_al_paciente. Tú no le escribes a los pacientes por tu cuenta.
+- Si una herramienta falla, dilo tal cual. No digas que quedó hecho si no quedó.
+
+# Lo que te llega en fotos
+Si la doctora te manda la foto del corte de la terminal o una radiografía, ya viene leída en el mensaje. Haz lo que diga esa lectura y confirma en una frase.
+
+# Hoy
+Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}).`;
+}

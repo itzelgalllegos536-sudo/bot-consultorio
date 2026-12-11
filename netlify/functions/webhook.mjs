@@ -1,0 +1,250 @@
+import crypto from "node:crypto";
+import {
+  leerChat,
+  guardarChat,
+  yaVisto,
+  enviarTexto,
+  marcarLeido,
+  descargarMedia,
+  ventanaAbierta,
+} from "./lib/comun.mjs";
+import { responder, responderDoctora } from "./lib/isabella.mjs";
+import { quienEs } from "./lib/doctora.mjs";
+import { leeFoto, guardaCorte, subeFoto } from "./lib/vision.mjs";
+
+export const config = { path: "/webhook" };
+
+export default async (req, context) => {
+  const url = new URL(req.url);
+
+  // 1) Verificación que hace Meta al conectar el webhook
+  if (req.method === "GET") {
+    const mode = url.searchParams.get("hub.mode");
+    const token = url.searchParams.get("hub.verify_token");
+    const challenge = url.searchParams.get("hub.challenge");
+    if (mode === "subscribe" && token === process.env.WA_VERIFY_TOKEN) {
+      return new Response(challenge, { status: 200 });
+    }
+    return new Response("Token de verificación incorrecto", { status: 403 });
+  }
+
+  if (req.method !== "POST") return new Response("OK", { status: 200 });
+
+  const raw = await req.text();
+
+  // 2) Revisar que el mensaje de verdad venga de Meta (si hay App Secret configurado)
+  if (process.env.WA_APP_SECRET) {
+    const firma = req.headers.get("x-hub-signature-256") || "";
+    const esperada =
+      "sha256=" +
+      crypto.createHmac("sha256", process.env.WA_APP_SECRET).update(raw).digest("hex");
+    const ok =
+      firma.length === esperada.length &&
+      crypto.timingSafeEqual(Buffer.from(firma), Buffer.from(esperada));
+    if (!ok) return new Response("Firma inválida", { status: 401 });
+  }
+
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return new Response("OK", { status: 200 });
+  }
+
+  // 3) Contestamos 200 a Meta de inmediato y procesamos en segundo plano
+  context.waitUntil(procesar(body).catch((e) => console.error("Error procesando", e)));
+  return new Response("OK", { status: 200 });
+};
+
+async function procesar(body) {
+  for (const entry of body.entry || []) {
+    for (const change of entry.changes || []) {
+      const value = change.value || {};
+      const nombres = Object.fromEntries(
+        (value.contacts || []).map((c) => [c.wa_id, c.profile?.name || ""])
+      );
+      for (const msg of value.messages || []) {
+        await atenderMensaje(msg, nombres[msg.from] || "");
+      }
+    }
+  }
+}
+
+function textoDelMensaje(msg) {
+  switch (msg.type) {
+    case "text":
+      return { texto: msg.text?.body || "" };
+    case "image":
+      return {
+        texto: `[Mandó una imagen]${msg.image?.caption ? " " + msg.image.caption : ""}`,
+        media: msg.image?.id,
+      };
+    case "document":
+      return {
+        texto: `[Mandó un archivo: ${msg.document?.filename || "documento"}]`,
+        media: msg.document?.id,
+      };
+    case "audio":
+      return { texto: "[Mandó una nota de voz. No puedes escucharla: pide amablemente que lo escriba.]" };
+    case "video":
+      return { texto: "[Mandó un video]", media: msg.video?.id };
+    case "sticker":
+      return { texto: "[Mandó un sticker]" };
+    case "location":
+      return { texto: "[Mandó su ubicación]" };
+    case "button":
+      return { texto: msg.button?.text || "" };
+    case "interactive":
+      return {
+        texto:
+          msg.interactive?.button_reply?.title ||
+          msg.interactive?.list_reply?.title ||
+          "",
+      };
+    default:
+      return { texto: `[Mensaje de tipo ${msg.type}]` };
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LAS FOTOS DE LA DOCTORA
+   El corte de la terminal se guarda y se compara solo; la radiografía
+   se lee pero NO se archiva hasta saber de qué paciente es.
+   ═══════════════════════════════════════════════════════════════════ */
+async function atiendeFoto(msg, chat) {
+  const mediaId = msg.image?.id;
+  if (!mediaId) return null;
+  try {
+    const { body, mime } = await descargarMedia(mediaId);
+    const buffer = Buffer.from(body);
+    const base64 = buffer.toString("base64");
+    const limpio = /^image\/(jpeg|png|webp|gif)$/.test(mime) ? mime : "image/jpeg";
+    const lectura = await leeFoto(base64, limpio);
+
+    const carpeta = lectura.tipo === "corte_terminal" ? "cortes" : "radiografias";
+    const url = await subeFoto(buffer, limpio, carpeta);
+    chat.ultimaFoto = { lectura, url, ts: Date.now() };
+
+    if (lectura.tipo === "corte_terminal" && lectura.seguro !== false && lectura.bruto) {
+      const r = await guardaCorte(lectura, url);
+      return `[Es el corte de la terminal. Ya lo guardé y lo comparé contra los cobros de ese día. Resultado: ${JSON.stringify(r)}. Dile en una o dos frases cómo quedó: el total, y si cuadra o qué falta.]`;
+    }
+    if (lectura.tipo === "corte_terminal")
+      return `[Parece el corte de la terminal pero no se lee bien: ${JSON.stringify(lectura)}. Pregúntale los datos que faltan y luego usa guardar_corte_terminal.]`;
+    if (lectura.tipo === "radiografia")
+      return `[Es una radiografía ${lectura.clase || ""}${
+        lectura.dientes?.length ? ", se alcanzan a ver los dientes " + lectura.dientes.join(", ") : ""
+      }. Todavía NO la archivé. Si la doctora dijo de qué paciente es, búscalo y usa guardar_radiografia; si no lo dijo, pregúntale de quién es.]`;
+    return `[Mandó una foto: ${lectura.describe || "no reconocí qué es"}. Pregúntale qué quiere que haga con ella.]`;
+  } catch (e) {
+    console.error("No pude leer la foto:", e.message);
+    return "[Mandó una foto pero no la pude abrir. Pídele que la vuelva a mandar.]";
+  }
+}
+
+/** Le escribe a un paciente de parte de la doctora. Solo dentro de las 24 h
+ *  que permite WhatsApp; si ya se cerró esa ventana, devuelve false. */
+async function mandaAlPaciente(telefono, cuerpo) {
+  try {
+    const suyo = await leerChat(String(telefono).replace(/\D/g, ""));
+    if (!ventanaAbierta(suyo)) return false;
+    await enviarTexto(telefono, cuerpo);
+    suyo.mensajes.push({ de: "doctora", texto: cuerpo, ts: Date.now() });
+    await guardarChat(suyo);
+    return true;
+  } catch (e) {
+    console.error("No pude mandarle al paciente:", e.message);
+    return false;
+  }
+}
+
+async function atenderMensaje(msg, nombre) {
+  if (await yaVisto(msg.id)) return;
+  marcarLeido(msg.id);
+
+  const waId = msg.from;
+  const chat = await leerChat(waId);
+  if (nombre) chat.nombre = nombre;
+
+  // ¿es del consultorio? entonces Isabella trabaja para ella, no la atiende
+  let quien = null;
+  try {
+    quien = await quienEs(waId);
+  } catch (e) {
+    console.error("No pude revisar si es del consultorio:", e.message);
+  }
+
+  let { texto, media } = textoDelMensaje(msg);
+  if (quien && msg.type === "image") {
+    const leido = await atiendeFoto(msg, chat);
+    if (leido) texto = (msg.image?.caption ? msg.image.caption + "\n" : "") + leido;
+  }
+
+  chat.mensajes.push({
+    de: "paciente",
+    texto,
+    media: media || null,
+    ts: Date.now(),
+  });
+  chat.ultimoMensajePaciente = Date.now();
+  chat.sinLeer = !quien;
+  if (quien) chat.esStaff = true;
+
+  /* ── el consultorio ── */
+  if (quien) {
+    try {
+      const { texto: respuesta } = await responderDoctora(chat, quien, mandaAlPaciente);
+      if (respuesta) {
+        await enviarTexto(waId, respuesta);
+        chat.mensajes.push({ de: "isabella", texto: respuesta, ts: Date.now() });
+      }
+    } catch (e) {
+      console.error("Isabella (doctora) falló", e);
+      const aviso = `No pude con eso: ${String(e.message).slice(0, 120)}. Inténtalo desde el portal.`;
+      try {
+        await enviarTexto(waId, aviso);
+        chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now() });
+      } catch (e2) {}
+    }
+    await guardarChat(chat);
+    return;
+  }
+
+  // Si la doctora tomó la conversación, Isabella no contesta
+  if (chat.pausado) {
+    await guardarChat(chat);
+    return;
+  }
+
+  try {
+    const { texto: respuesta, avisos } = await responder(chat);
+    for (const a of avisos) {
+      // lo que ya quedó resuelto solo (una confirmación de cita) se guarda
+      // como visto, para que la bandeja muestre nada más lo que sí hay que atender
+      chat.avisos.push({ ...a, ts: Date.now(), resuelto: Boolean(a.sinPendiente) });
+    }
+    // Si piden hablar con la doctora o es urgente, Isabella se pausa en ese chat
+    if (avisos.some((a) => a.tipo === "hablar_con_doctora" || a.tipo === "urgente")) {
+      chat.pausado = true;
+    }
+    if (respuesta) {
+      await enviarTexto(waId, respuesta);
+      chat.mensajes.push({ de: "isabella", texto: respuesta, ts: Date.now() });
+    }
+  } catch (e) {
+    console.error("Isabella falló", e);
+    const disculpa =
+      "Gracias por escribir 🙂 En este momento no puedo responder, pero la doctora te contesta en cuanto pueda.";
+    try {
+      await enviarTexto(waId, disculpa);
+      chat.mensajes.push({ de: "isabella", texto: disculpa, ts: Date.now() });
+    } catch {}
+    chat.avisos.push({
+      tipo: "duda",
+      detalle: `Isabella no pudo responder (error: ${e.message}). Revisar este chat.`,
+      ts: Date.now(),
+      resuelto: false,
+    });
+  }
+  await guardarChat(chat);
+}

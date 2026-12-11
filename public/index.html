@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Bandeja · Isabella</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0f0d14; --panel:#17141f; --panel2:#1f1b29; --line:#2b2638;
+    --txt:#f3eff8; --muted:#9a93a8; --acc1:#8b5cf6; --acc2:#f4a582;
+    --grad:linear-gradient(135deg,var(--acc1),var(--acc2));
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:Inter,system-ui,sans-serif;background:var(--bg);color:var(--txt);font-size:15px}
+  button{font:inherit;cursor:pointer;border:0}
+  input,textarea{font:inherit;color:var(--txt)}
+
+  /* Login */
+  #login{display:flex;align-items:center;justify-content:center;height:100%;padding:24px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:32px;width:100%;max-width:360px}
+  .card h1{font-size:22px;margin-bottom:6px}
+  .card p{color:var(--muted);margin-bottom:20px;font-size:14px}
+  .card input{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;outline:none}
+  .btn{background:var(--grad);color:#fff;border-radius:12px;padding:12px 16px;font-weight:600}
+  .btn.full{width:100%}
+  .err{color:var(--bad);font-size:13px;margin-top:8px;min-height:18px}
+
+  /* App */
+  #app{display:none;height:100%;grid-template-columns:340px 1fr}
+  #lista{border-right:1px solid var(--line);overflow:auto;background:var(--panel)}
+  .top{padding:18px 18px 12px;position:sticky;top:0;background:var(--panel);z-index:1;border-bottom:1px solid var(--line)}
+  .top h2{font-size:19px;display:flex;align-items:center;gap:10px}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--grad)}
+  .top small{color:var(--muted)}
+  .item{display:flex;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);cursor:pointer}
+  .item:hover,.item.sel{background:var(--panel2)}
+  .av{flex:none;width:44px;height:44px;border-radius:50%;background:var(--grad);display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
+  .info{min-width:0;flex:1}
+  .fila{display:flex;justify-content:space-between;gap:8px}
+  .nom{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hora{color:var(--muted);font-size:12px;flex:none}
+  .prev{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .unread .nom{color:#fff}.unread .prev{color:var(--txt);font-weight:500}
+  .chips{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+  .chip{font-size:11px;padding:2px 8px;border-radius:999px;background:#2d2540;color:#d8ccff}
+  .chip.urgente{background:#4a1d1d;color:#fecaca}
+  .chip.pausa{background:#3a2f12;color:#fde68a}
+  .vacio{color:var(--muted);padding:40px 18px;text-align:center}
+
+  #chat{display:flex;flex-direction:column;height:100%;min-width:0}
+  #chatTop{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+  #volver{display:none;background:none;color:var(--txt);font-size:22px;padding:0 6px}
+  #chatTop .info small{color:var(--muted)}
+  .toggle{margin-left:auto;display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);padding:8px 12px;border-radius:999px;font-size:13px;white-space:nowrap}
+  .sw{width:34px;height:20px;border-radius:999px;background:#3a3448;position:relative;transition:.2s}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+  .toggle.on .sw{background:var(--ok)}.toggle.on .sw::after{left:16px}
+
+  #avisos{padding:10px 18px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--line)}
+  #avisos:empty{display:none}
+  .aviso{display:flex;gap:10px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-left:3px solid var(--acc2);border-radius:10px;padding:10px 12px;font-size:13px}
+  .aviso.urgente{border-left-color:var(--bad)}
+  .aviso b{text-transform:capitalize}
+  .aviso button{margin-left:auto;background:none;color:var(--muted);font-size:12px;text-decoration:underline}
+
+  #msgs{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:8px}
+  .m{max-width:75%;padding:10px 13px;border-radius:16px;line-height:1.4;white-space:pre-wrap;word-wrap:break-word}
+  .m small{display:block;font-size:11px;opacity:.65;margin-top:4px}
+  .m.paciente{align-self:flex-start;background:var(--panel2);border-bottom-left-radius:4px}
+  .m.isabella{align-self:flex-end;background:#2a2142;border-bottom-right-radius:4px}
+  .m.doctora{align-self:flex-end;background:var(--grad);color:#fff;border-bottom-right-radius:4px}
+  .m img{max-width:100%;border-radius:10px;margin-top:6px;display:block}
+  .quien{font-size:11px;font-weight:600;opacity:.8;margin-bottom:3px}
+
+  #enviar{display:flex;gap:10px;padding:12px 18px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--panel)}
+  #texto{flex:1;resize:none;background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:11px 14px;outline:none;max-height:140px}
+  #aviso24{font-size:12px;color:var(--warn);padding:0 18px 8px;background:var(--panel)}
+  #placeholder{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:24px}
+
+  @media (max-width:760px){
+    #app{grid-template-columns:1fr}
+    #chat{display:none}
+    #app.viendo #lista{display:none}
+    #app.viendo #chat{display:flex}
+    #volver{display:block}
+    .m{max-width:88%}
+  }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="card">
+    <h1>Bandeja de Isabella</h1>
+    <p>Conversaciones del WhatsApp del consultorio.</p>
+    <input id="clave" type="password" placeholder="Clave" autocomplete="current-password">
+    <button class="btn full" id="entrar">Entrar</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+</div>
+
+<div id="app">
+  <aside id="lista">
+    <div class="top">
+      <h2><span class="dot"></span>Isabella</h2>
+      <small id="resumen">Cargando…</small>
+    </div>
+    <div id="items"></div>
+  </aside>
+
+  <section id="chat">
+    <div id="placeholder">Elige una conversación</div>
+  </section>
+</div>
+
+<script>
+let CLAVE = "";
+let actual = null;
+let ultimoChat = null;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => (s || "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" rel="noopener" style="color:inherit">$1</a>');
+const ETIQUETAS = { cita: "Cita", seguro: "Seguro", urgente: "Urgente", hablar_con_doctora: "Quiere hablar contigo", queja: "Queja", duda: "Duda" };
+
+function hora(ts) {
+  if (!ts) return "";
+  const d = new Date(ts), hoy = new Date();
+  return d.toDateString() === hoy.toDateString()
+    ? d.toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString("es-MX", { day: "numeric", month: "short" });
+}
+function iniciales(c) {
+  const n = (c.nombre || "").trim();
+  return n ? n.split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() : "#";
+}
+function guardarClave(v) { try { localStorage.setItem("clave_bandeja", v); } catch (e) {} }
+function leerClave() { try { return localStorage.getItem("clave_bandeja") || ""; } catch (e) { return ""; } }
+
+async function api(params, body) {
+  const opts = body
+    ? { method: "POST", headers: { "x-clave": CLAVE, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { headers: { "x-clave": CLAVE } };
+  const r = await fetch("/api/bandeja" + (params ? "?" + params : ""), opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || "Error"), { status: r.status });
+  return data;
+}
+
+async function entrar(clave) {
+  CLAVE = clave;
+  try {
+    await api("accion=lista");
+    guardarClave(clave);
+    $("#login").style.display = "none";
+    $("#app").style.display = "grid";
+    cargarLista();
+    setInterval(() => { cargarLista(); if (actual) cargarChat(actual, true); }, 8000);
+  } catch (e) {
+    $("#loginErr").textContent = e.status === 401 ? "Clave incorrecta" : e.message;
+  }
+}
+
+async function cargarLista() {
+  const chats = await api("accion=lista");
+  const pend = chats.filter((c) => c.sinLeer || c.avisosPendientes.length).length;
+  $("#resumen").textContent = `${chats.length} conversaciones · ${pend} por revisar`;
+  $("#items").innerHTML = chats.length ? chats.map((c) => `
+    <div class="item ${c.sinLeer ? "unread" : ""} ${c.wa_id === actual ? "sel" : ""}" data-wa="${c.wa_id}">
+      <div class="av">${esc(iniciales(c))}</div>
+      <div class="info">
+        <div class="fila"><span class="nom">${esc(c.nombre || "+" + c.wa_id)}</span><span class="hora">${hora(c.actualizado)}</span></div>
+        <div class="prev">${c.ultimo ? (c.ultimo.de === "paciente" ? "" : c.ultimo.de === "doctora" ? "Tú: " : "Isabella: ") + esc(c.ultimo.texto) : ""}</div>
+        <div class="chips">
+          ${c.pausado ? '<span class="chip pausa">Tú atiendes</span>' : ""}
+          ${c.avisosPendientes.map((t) => `<span class="chip ${t}">${ETIQUETAS[t] || t}</span>`).join("")}
+        </div>
+      </div>
+    </div>`).join("") : '<div class="vacio">Todavía no hay mensajes.<br>Cuando alguien escriba al WhatsApp del bot, aparecerá aquí.</div>';
+  document.querySelectorAll(".item").forEach((el) => el.onclick = () => abrir(el.dataset.wa));
+}
+
+function abrir(wa) {
+  actual = wa;
+  $("#app").classList.add("viendo");
+  $("#chat").innerHTML = `
+    <div id="chatTop">
+      <button id="volver" aria-label="Volver">‹</button>
+      <div class="av" id="cAv"></div>
+      <div class="info"><div class="nom" id="cNom"></div><small id="cNum"></small></div>
+      <button class="toggle" id="cToggle"><span class="sw"></span><span id="cToggleTxt"></span></button>
+    </div>
+    <div id="avisos"></div>
+    <div id="msgs"></div>
+    <div id="aviso24"></div>
+    <div id="enviar">
+      <textarea id="texto" rows="1" placeholder="Escribe como doctora… (Isabella se pausa en este chat)"></textarea>
+      <button class="btn" id="mandar">Enviar</button>
+    </div>`;
+  $("#volver").onclick = () => { actual = null; $("#app").classList.remove("viendo"); cargarLista(); };
+  $("#cToggle").onclick = async () => {
+    await api("", { accion: "pausar", wa: actual, pausado: !ultimoChat.pausado });
+    cargarChat(actual, true); cargarLista();
+  };
+  $("#mandar").onclick = mandar;
+  $("#texto").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 760) { e.preventDefault(); mandar(); } });
+  cargarChat(wa);
+  cargarLista();
+}
+
+async function cargarChat(wa, silencioso) {
+  const c = await api("accion=chat&wa=" + encodeURIComponent(wa));
+  if (wa !== actual) return;
+  const cambio = !ultimoChat || ultimoChat.wa_id !== c.wa_id || ultimoChat.mensajes.length !== c.mensajes.length;
+  ultimoChat = c;
+  $("#cAv").textContent = iniciales(c);
+  $("#cNom").textContent = c.nombre || "Sin nombre";
+  $("#cNum").textContent = "+" + c.wa_id;
+  $("#cToggle").classList.toggle("on", !c.pausado);
+  $("#cToggleTxt").textContent = c.pausado ? "Tú atiendes" : "Isabella activa";
+  $("#avisos").innerHTML = c.avisos.map((a, i) => a.resuelto ? "" : `
+    <div class="aviso ${a.tipo}"><div><b>${ETIQUETAS[a.tipo] || a.tipo}</b> · ${hora(a.ts)}<br>${esc(a.detalle)}</div>
+    <button data-i="${i}">Listo</button></div>`).join("");
+  document.querySelectorAll(".aviso button").forEach((b) => b.onclick = async () => {
+    await api("", { accion: "resolver", wa: actual, indice: +b.dataset.i }); cargarChat(actual, true); cargarLista();
+  });
+  $("#aviso24").textContent = c.ventanaAbierta ? "" : "Pasaron más de 24 h desde su último mensaje: contéstale desde tu WhatsApp del consultorio.";
+  if (cambio || !silencioso) {
+    $("#msgs").innerHTML = c.mensajes.map((m) => `
+      <div class="m ${m.de}">
+        ${m.de !== "paciente" ? `<div class="quien">${m.de === "doctora" ? "Tú" : "Isabella"}</div>` : ""}
+        ${linkify(m.texto)}
+        ${m.media ? `<img loading="lazy" src="/api/bandeja?accion=media&id=${encodeURIComponent(m.media)}&clave=${encodeURIComponent(CLAVE)}" alt="Archivo del paciente">` : ""}
+        <small>${hora(m.ts)}</small>
+      </div>`).join("");
+    $("#msgs").scrollTop = $("#msgs").scrollHeight;
+  }
+}
+
+async function mandar() {
+  const t = $("#texto").value.trim();
+  if (!t) return;
+  $("#mandar").disabled = true;
+  try {
+    await api("", { accion: "responder", wa: actual, texto: t });
+    $("#texto").value = "";
+    cargarChat(actual); cargarLista();
+  } catch (e) { alert(e.message); }
+  $("#mandar").disabled = false;
+}
+
+$("#entrar").onclick = () => entrar($("#clave").value.trim());
+$("#clave").addEventListener("keydown", (e) => { if (e.key === "Enter") entrar($("#clave").value.trim()); });
+const guardada = leerClave();
+if (guardada) entrar(guardada);
+</script>
+</body>
+</html>

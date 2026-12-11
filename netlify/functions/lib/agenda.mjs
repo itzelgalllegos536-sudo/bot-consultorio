@@ -1,0 +1,473 @@
+// La agenda, para Isabella.
+// Lee y escribe en el mismo Supabase del portal: citas_v2, pacientes_v2,
+// agenda_reglas_v2 y agenda_bloqueos_v2.
+//
+// Hace falta poner en Netlify dos variables:
+//   SB_URL  = https://xxxxx.supabase.co
+//   SB_KEY  = la llave de servicio (service_role) del proyecto
+// La llave de servicio NO se la damos a nadie más: vive solo aquí, en el
+// servidor. Si se usa la llave anon, las reglas de RLS pueden bloquear
+// escrituras y el bot no podrá confirmar citas.
+
+const SB_URL = process.env.SB_URL;
+const SB_KEY = process.env.SB_KEY;
+
+function cabeceras(extra = {}) {
+  return {
+    apikey: SB_KEY,
+    Authorization: `Bearer ${SB_KEY}`,
+    "Content-Type": "application/json",
+    ...extra,
+  };
+}
+
+export function hayAgenda() {
+  return Boolean(SB_URL && SB_KEY);
+}
+
+export async function sbGet(tabla, consulta = "") {
+  const r = await fetch(`${SB_URL}/rest/v1/${tabla}?${consulta}`, { headers: cabeceras() });
+  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
+  return r.json();
+}
+
+export async function sbPost(tabla, cuerpo) {
+  const r = await fetch(`${SB_URL}/rest/v1/${tabla}`, {
+    method: "POST",
+    headers: cabeceras({ Prefer: "return=representation" }),
+    body: JSON.stringify(cuerpo),
+  });
+  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
+  const filas = await r.json();
+  return Array.isArray(filas) ? filas[0] : filas;
+}
+
+export async function sbPatch(tabla, consulta, cuerpo) {
+  const r = await fetch(`${SB_URL}/rest/v1/${tabla}?${consulta}`, {
+    method: "PATCH",
+    headers: cabeceras({ Prefer: "return=representation" }),
+    body: JSON.stringify(cuerpo),
+  });
+  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
+  const filas = await r.json();
+  return Array.isArray(filas) ? filas[0] : filas;
+}
+
+export async function sbDelete(tabla, consulta) {
+  const r = await fetch(`${SB_URL}/rest/v1/${tabla}?${consulta}`, {
+    method: "DELETE",
+    headers: cabeceras({ Prefer: "return=representation" }),
+  });
+  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
+  return r.json().catch(() => []);
+}
+
+/** Sube un archivo a Supabase Storage y devuelve su liga pública. */
+export async function sbSubir(bucket, ruta, cuerpo, mime) {
+  const r = await fetch(`${SB_URL}/storage/v1/object/${bucket}/${ruta}`, {
+    method: "POST",
+    headers: {
+      apikey: SB_KEY,
+      Authorization: `Bearer ${SB_KEY}`,
+      "Content-Type": mime || "application/octet-stream",
+      "x-upsert": "true",
+    },
+    body: cuerpo,
+  });
+  if (!r.ok) throw new Error(`storage: ${await r.text()}`);
+  return `${SB_URL}/storage/v1/object/public/${bucket}/${ruta}`;
+}
+
+/* ─────────── fechas, siempre en la hora de Tijuana ─────────── */
+
+export const ZONA = process.env.ZONA_HORARIA || "America/Tijuana";
+
+/** La fecha de hoy allá, como 2026-12-09 */
+export function hoyISO(d = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZONA, year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(d);
+}
+
+/** La hora de allá en minutos desde medianoche */
+export function minutosDeAhora(d = new Date()) {
+  const p = new Intl.DateTimeFormat("en-GB", {
+    timeZone: ZONA, hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(d);
+  const h = Number(p.find((x) => x.type === "hour").value);
+  const m = Number(p.find((x) => x.type === "minute").value);
+  return h * 60 + m;
+}
+
+/** Cuántos minutos va la zona adelante de UTC en ese momento (cambia con el horario de verano) */
+function desfaseZona(instante) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: ZONA, hour12: false,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    })
+      .formatToParts(instante)
+      .map((x) => [x.type, x.value])
+  );
+  const comoUTC = Date.UTC(
+    Number(p.year), Number(p.month) - 1, Number(p.day),
+    p.hour === "24" ? 0 : Number(p.hour), Number(p.minute), Number(p.second)
+  );
+  return (comoUTC - instante.getTime()) / 60000;
+}
+
+/** La fecha y hora de la cita (que están en hora de Tijuana) como momento real */
+export function instanteDe(fecha, hora = "00:00") {
+  const [Y, M, D] = String(fecha).split("-").map(Number);
+  const [h, m] = String(hora).split(":").map(Number);
+  const supuesto = Date.UTC(Y, M - 1, D, h || 0, m || 0);
+  const off = desfaseZona(new Date(supuesto));
+  return new Date(supuesto - off * 60000);
+}
+
+/** Hasta cuándo puede confirmar esa cita, como momento real */
+export function limiteDe(cita, reglas) {
+  const h = Number(reglas.limite_horas_antes) || 12;
+  return new Date(instanteDe(cita.fecha, cita.hora).getTime() - h * 60 * 60 * 1000);
+}
+
+export function sumaDias(iso, n) {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 0 = domingo … 6 = sábado */
+export function diaSemana(iso) {
+  return new Date(iso + "T12:00:00Z").getUTCDay();
+}
+
+const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+
+/** "martes 9 de diciembre" — o "Tuesday, December 9" si el paciente habla inglés */
+export function fechaEnPalabras(iso, en = false) {
+  const d = new Date(iso + "T12:00:00Z");
+  return en
+    ? `${DAYS[d.getUTCDay()]}, ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`
+    : `${DIAS[d.getUTCDay()]} ${d.getUTCDate()} de ${MESES[d.getUTCMonth()]}`;
+}
+
+/** "1:00 pm" */
+export function horaEnPalabras(hhmm) {
+  const [h, m] = String(hhmm || "00:00").split(":").map(Number);
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m || 0).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`;
+}
+
+const min = (hhmm) => {
+  const [h, m] = String(hhmm || "00:00").split(":").map(Number);
+  return h * 60 + (m || 0);
+};
+const hhmm = (minutos) =>
+  `${String(Math.floor(minutos / 60)).padStart(2, "0")}:${String(minutos % 60).padStart(2, "0")}`;
+
+/* ─────────── teléfonos ───────────
+   El wa_id llega como 5216647639146 o 526647639146, y en los expedientes
+   los números están capturados de mil formas. Comparamos por los últimos
+   10 dígitos, que es lo único confiable. */
+
+export function diezDigitos(n) {
+  let d = String(n || "").replace(/\D/g, "");
+  if (d.startsWith("521") && d.length === 13) d = d.slice(3);
+  if (d.startsWith("52") && d.length === 12) d = d.slice(2);
+  if (d.startsWith("1") && d.length === 11) d = d.slice(1); // EE. UU.
+  return d.slice(-10);
+}
+
+/* ─────────── reglas y bloqueos ─────────── */
+
+const REGLAS_DEF = {
+  hora_ini: "09:00", hora_fin: "18:00",
+  min_citas_dia: 3, tope_citas_dia: 5, min_dias_semana: 3,
+  max_opciones: 3, anticipacion_horas: 24, ventana_dias: 14,
+  limite_horas_antes: 12, corte_manana: "13:00",
+  limite_manana_hora: "21:00", limite_tarde_hora: "10:00",
+  recordatorio_1_horas: 48, recordatorio_2_horas: 24, cancela_sola: false,
+  aprobar_antes: true, apartado_minutos: 30,
+  pago_primera_vez_pct: 50, pago_reagenda: true, pago_conocidos: false,
+  pago_especialista: 1000,
+};
+
+let _cache = null;
+export async function cargar() {
+  if (_cache) return _cache;
+  let reglas = REGLAS_DEF, bloqueos = [], tipos = [];
+  try {
+    const r = await sbGet("agenda_reglas_v2", "id=eq.1");
+    if (r[0]) reglas = { ...REGLAS_DEF, ...r[0] };
+  } catch (e) { console.error("Sin reglas de agenda:", e.message); }
+  try { bloqueos = await sbGet("agenda_bloqueos_v2", "select=*"); }
+  catch (e) { console.error("Sin bloqueos:", e.message); }
+  try { tipos = await sbGet("agenda_tipos_v2", "activo=eq.true&order=orden.asc"); }
+  catch (e) { /* los tipos son opcionales */ }
+  _cache = { reglas, bloqueos, tipos };
+  return _cache;
+}
+
+/** ¿ese rango choca con un bloqueo DURO de esa doctora? */
+function chocaConBloqueo(bloqueos, fecha, ini, fin, doctora) {
+  return bloqueos.some((b) => {
+    if (b.duro === false) return false;                 // la comida no estorba
+    if (b.doctora && b.doctora !== doctora) return false; // es de la otra doctora
+    const cuando = b.fecha ? b.fecha === fecha
+      : (b.dia_semana == null || Number(b.dia_semana) === diaSemana(fecha));
+    if (!cuando) return false;
+    if (b.todo_el_dia) return true;
+    return ini < min(b.hora_fin) && fin > min(b.hora_ini);
+  });
+}
+
+/* ─────────── pacientes y citas ─────────── */
+
+/** Busca al paciente por su número de WhatsApp. null si no está en el expediente. */
+export async function pacientePorWa(waId) {
+  const diez = diezDigitos(waId);
+  if (diez.length < 10) return null;
+  try {
+    // primero lo barato: buscar por los últimos 7 dígitos
+    const pocos = await sbGet(
+      "pacientes_v2",
+      `telefono=ilike.*${diez.slice(-7)}*&select=id,nombre,apellidos,telefono,idioma&limit=20`
+    );
+    const hallado = pocos.find((p) => diezDigitos(p.telefono) === diez);
+    if (hallado) return hallado;
+  } catch (e) { console.error("Búsqueda rápida falló:", e.message); }
+  try {
+    // si no, se revisan todos (son pocos cientos) por si el número trae espacios
+    const todos = await sbGet("pacientes_v2", "select=id,nombre,apellidos,telefono,idioma&telefono=not.is.null");
+    return todos.find((p) => diezDigitos(p.telefono) === diez) || null;
+  } catch (e) { console.error("Búsqueda completa falló:", e.message); return null; }
+}
+
+/** Mapa teléfono (10 dígitos) → idioma del expediente. Se lee una vez por vuelta. */
+export async function idiomasPorTelefono() {
+  const mapa = new Map();
+  try {
+    const filas = await sbGet("pacientes_v2", "select=telefono,idioma&telefono=not.is.null");
+    for (const p of filas) {
+      const d = diezDigitos(p.telefono);
+      if (d.length === 10 && p.idioma) mapa.set(d, String(p.idioma).toLowerCase());
+    }
+  } catch (e) {
+    console.error("No pude leer los idiomas:", e.message);
+  }
+  return mapa;
+}
+
+export function nombreDe(paciente) {
+  if (!paciente) return "";
+  return [paciente.nombre, paciente.apellidos].filter(Boolean).join(" ").trim();
+}
+
+/** Las próximas citas de ese número (de hoy en adelante, sin canceladas) */
+export async function citasDe(waId, paciente = null) {
+  const diez = diezDigitos(waId);
+  const hoy = hoyISO();
+  const filas = await sbGet(
+    "citas_v2",
+    `fecha=gte.${hoy}&estado=in.(pendiente,confirmada,apartada)&order=fecha.asc,hora.asc&limit=50`
+  );
+  return filas.filter(
+    (c) => diezDigitos(c.telefono) === diez || (paciente && c.paciente_id === paciente.id)
+  );
+}
+
+export async function citaPorId(id) {
+  const filas = await sbGet("citas_v2", `id=eq.${id}&limit=1`);
+  return filas[0] || null;
+}
+
+/** Hora a la que el paciente ya no puede confirmar */
+export function limiteEnPalabras(cita, reglas) {
+  // La regla quedó pareja: 12 horas antes de la cita, sea de mañana o de tarde.
+  const h = Number(reglas.limite_horas_antes) || 12;
+  return `${h} horas antes de tu cita`;
+}
+
+export async function confirmar(id) {
+  return sbPatch("citas_v2", `id=eq.${id}`, {
+    estado: "confirmada",
+    confirmada_en: new Date().toISOString(),
+    confirmada_por: "whatsapp",
+  });
+}
+
+export async function cancelar(id, motivo = "cancelada por el paciente por WhatsApp") {
+  return sbPatch("citas_v2", `id=eq.${id}`, {
+    estado: "cancelada",
+    cancelada_en: new Date().toISOString(),
+    cancelada_motivo: motivo,
+  });
+}
+
+export async function marcarAvisoSinConfirmar(id) {
+  return sbPatch("citas_v2", `id=eq.${id}`, { aviso_sin_confirmar_en: new Date().toISOString() });
+}
+
+export async function marcarRecordatorio(id, cual) {
+  const campo = cual === 1 ? "recordatorio_48_en" : "recordatorio_24_en";
+  return sbPatch("citas_v2", `id=eq.${id}`, { [campo]: new Date().toISOString() });
+}
+
+/* ─────────── qué horarios ofrecer ───────────
+   Las reglas que dio la doctora, en orden:
+   · nunca antes del tiempo mínimo de aviso ni fuera de la ventana
+   · nunca en domingo, ni encima de un bloqueo duro, ni en un día lleno
+   · se prefiere un día que YA tiene citas pero no llega al mínimo
+     (así no abre un día nuevo nada más por una persona)
+   · se prefiere pegar la cita con las que ya hay, para no dejar huecos
+   · entre iguales, lo más pronto posible                              */
+
+export async function sugerir({ duracion = 60, doctora = "itzel", franja = "cualquiera" } = {}) {
+  const { reglas, bloqueos } = await cargar();
+  const hoy = hoyISO();
+  const desdeMin = minutosDeAhora() + Number(reglas.anticipacion_horas || 24) * 60;
+  const ventana = Number(reglas.ventana_dias || 14);
+
+  const citas = await sbGet(
+    "citas_v2",
+    `fecha=gte.${hoy}&fecha=lte.${sumaDias(hoy, ventana)}&estado=in.(pendiente,confirmada,apartada)&order=fecha.asc,hora.asc&limit=300`
+  );
+  const porDia = {};
+  for (const c of citas) (porDia[c.fecha] ||= []).push(c);
+
+  const abre = min(reglas.hora_ini), cierra = min(reglas.hora_fin);
+  const corte = min(reglas.corte_manana);
+  const opciones = [];
+
+  for (let i = 0; i <= ventana; i++) {
+    const fecha = sumaDias(hoy, i);
+    if (diaSemana(fecha) === 0) continue;                       // domingo no
+    const delDia = porDia[fecha] || [];
+    if (delDia.length >= Number(reglas.tope_citas_dia || 5)) continue; // día lleno
+
+    // cuánto falta para que ese día "valga la pena"
+    const faltan = Number(reglas.min_citas_dia || 3) - delDia.length;
+    const empezado = delDia.length > 0 && faltan > 0;   // día que conviene llenar
+    const suficiente = faltan <= 0;                     // ya llegó al mínimo: mejor otro día
+    let puntosDia = empezado ? 40 : delDia.length === 0 ? 8 : 0;
+    if (suficiente) puntosDia -= 60;    // que no lo rescate nada, ni estar pegada
+    puntosDia -= i * 3;                 // mejor pronto
+
+    for (let t = abre; t + duracion <= cierra; t += 30) {
+      const minutosDesdeHoy = i * 24 * 60 + t;
+      if (minutosDesdeHoy < desdeMin) continue;                 // muy pegado
+      if (franja === "manana" && t > corte) continue;
+      if (franja === "tarde" && t <= corte) continue;
+      if (chocaConBloqueo(bloqueos, fecha, t, t + duracion, doctora)) continue;
+
+      // no encimarse con otra cita (el sillón es uno solo)
+      const encima = delDia.some((c) => {
+        const ini = min(c.hora), fin = ini + (Number(c.duracion_min) || 60);
+        return t < fin && t + duracion > ini;
+      });
+      if (encima) continue;
+
+      // pegada a una cita que ya existe: vale más, pero solo sirve para
+      // terminar de llenar un día que todavía no llega al mínimo
+      const pegada = empezado && delDia.some((c) => {
+        const ini = min(c.hora), fin = ini + (Number(c.duracion_min) || 60);
+        return fin === t || ini === t + duracion;
+      });
+
+      opciones.push({
+        fecha, hora: hhmm(t), duracion,
+        puntos: puntosDia + (pegada ? 25 : 0) - Math.floor(t / 60) * 0.1,
+      });
+    }
+  }
+
+  opciones.sort((a, b) => b.puntos - a.puntos || (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
+
+  // máximo una opción por día, para no darle tres horas del mismo día
+  const vistos = new Set(), elegidas = [];
+  for (const o of opciones) {
+    if (vistos.has(o.fecha)) continue;
+    vistos.add(o.fecha);
+    elegidas.push(o);
+    if (elegidas.length >= Number(reglas.max_opciones || 3)) break;
+  }
+  return elegidas.map((o) => ({
+    ...o,
+    cuando: `${fechaEnPalabras(o.fecha)} a las ${horaEnPalabras(o.hora)}`,
+  }));
+}
+
+/** ¿ese horario sigue libre? Se revisa otra vez al momento de apartar. */
+export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel" }) {
+  const { reglas, bloqueos } = await cargar();
+  const t = min(hora);
+  if (diaSemana(fecha) === 0) return false;
+  if (t < min(reglas.hora_ini) || t + duracion > min(reglas.hora_fin)) return false;
+  if (chocaConBloqueo(bloqueos, fecha, t, t + duracion, doctora)) return false;
+  const delDia = await sbGet(
+    "citas_v2",
+    `fecha=eq.${fecha}&estado=in.(pendiente,confirmada,apartada)&limit=50`
+  );
+  if (delDia.length >= Number(reglas.tope_citas_dia || 5)) return false;
+  return !delDia.some((c) => {
+    const ini = min(c.hora), fin = ini + (Number(c.duracion_min) || 60);
+    return t < fin && t + duracion > ini;
+  });
+}
+
+/**
+ * Aparta la cita. Queda SIEMPRE como pendiente: nadie se cita solo sin que
+ * la doctora lo vea. Devuelve { cita, pagaAnticipo, aprobar }.
+ */
+export async function apartar({
+  fecha, hora, duracion = 60, doctora = "itzel",
+  nombre, telefono, pacienteId = null, tratamiento = "", conocido = false,
+}) {
+  const { reglas } = await cargar();
+  if (!(await sigueLibre({ fecha, hora, duracion, doctora }))) {
+    const e = new Error("Ese horario ya se ocupó");
+    e.ocupado = true;
+    throw e;
+  }
+  const pagaAnticipo = conocido ? Boolean(reglas.pago_conocidos) : true;
+  const cuerpo = {
+    nombre, telefono,
+    paciente_id: pacienteId,
+    fecha, hora,
+    tratamiento: tratamiento || "Por definir",
+    estado: "pendiente",
+    duracion_min: duracion,
+    doctora,
+    creada_por: "whatsapp",
+    requiere_aprobacion: Boolean(reglas.aprobar_antes),
+    pago_requerido: pagaAnticipo,
+    notas: "Apartada por WhatsApp con Isabella",
+  };
+  let cita;
+  try {
+    cita = await sbPost("citas_v2", cuerpo);
+  } catch (e) {
+    // si la base todavía no tiene las columnas nuevas, se guarda lo básico
+    console.error("Guardado completo falló, voy con lo mínimo:", e.message);
+    cita = await sbPost("citas_v2", {
+      nombre, telefono, paciente_id: pacienteId, fecha, hora,
+      tratamiento: tratamiento || "Por definir", estado: "pendiente",
+      notas: "Apartada por WhatsApp con Isabella",
+    });
+  }
+  return { cita, pagaAnticipo, aprobar: Boolean(reglas.aprobar_antes) };
+}
+
+/** Citas que les toca recordatorio o que ya se pasaron del límite */
+export async function citasParaRevisar(dias = 3) {
+  const hoy = hoyISO();
+  return sbGet(
+    "citas_v2",
+    `fecha=gte.${hoy}&fecha=lte.${sumaDias(hoy, dias)}&estado=in.(pendiente,confirmada)&order=fecha.asc,hora.asc&limit=200`
+  );
+}
