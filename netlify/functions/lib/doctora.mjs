@@ -242,7 +242,7 @@ export const TOOLS_DOCTORA = [
     input_schema: {
       type: "object",
       properties: {
-        duracion_min: { type: "number", description: "Cuanto se va a apartar. Si no sabes, no lo mandes: se aparta lo de siempre." },
+        duracion_min: { type: "number", description: "Cuanto le toma ese tratamiento. Si no sabes, 60." },
         franja: { type: "string", description: "manana, tarde o cualquiera" },
         doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
       },
@@ -606,7 +606,7 @@ async function corre(nombre, a, quien, ctx) {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       const { reglas } = await agenda.cargar();
       const opciones = await agenda.sugerir({
-        duracion: Number(a.duracion_min) || Number(reglas.duracion_default_min) || 120,
+        duracion: Number(a.duracion_min) || 60,
         franja: a.franja || "cualquiera",
         doctora: a.doctora || "itzel",
       });
@@ -632,8 +632,7 @@ async function corre(nombre, a, quien, ctx) {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       if (a.fecha < hoy())
         return "Esa fecha ya pasó. Pregúntale a la doctora qué día quiere.";
-      const { reglas: rgs } = await agenda.cargar();
-      const dur = Number(a.duracion_min) || Number(rgs.duracion_default_min) || 120;
+      const dur = Number(a.duracion_min) || 60;
       const libre = await agenda.sigueLibre({
         fecha: a.fecha, hora: a.hora, duracion: dur,
         doctora: a.doctora || "itzel",
@@ -1229,9 +1228,7 @@ ${reglas
   : ""}
 - Nunca digas que no sabes el horario.
 - **Nunca digas que un día está libre ni propongas horas tú.** Para eso está opciones_de_cita, que ya sabe el horario, lo agendado y la hora a la que cada cita todavía cabe.
-- Una cita tiene que caber completa antes de la hora de cierre.
-- Un tratamiento no se aparta nada más por lo que dura el tratamiento: también entra el consentimiento, acomodar, cobrar y limpiar. Por eso se apartan ${reglas?.duracion_default_min || 120} minutos salvo que la doctora diga otra cosa, y una cirugía con especialista lleva 3 horas. Una valoración o revisión es más corta, 45 minutos.
-- Si la doctora no dijo cuánto, no inventes: deja que se aparte lo de siempre.
+- Una cita tiene que caber completa antes de la hora de cierre. Pásale a opciones_de_cita cuánto dura ese tratamiento.
 
 # Hoy
 Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}), y ahorita son las ${agenda.horaEnPalabras(agenda.hhmmDeAhora())}.`;
