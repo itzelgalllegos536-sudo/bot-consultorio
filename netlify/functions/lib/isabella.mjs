@@ -270,8 +270,10 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700 }) {
  */
 export async function responderDoctora(chat, quien, enviar) {
   const messages = historialParaClaude(chat.mensajes);
+  let reglas = null;
+  try { ({ reglas } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
   const texto = await vuelta({
-    system: promptDoctora(quien),
+    system: promptDoctora(quien, reglas),
     tools: TOOLS_DOCTORA,
     messages,
     maxTokens: 900,

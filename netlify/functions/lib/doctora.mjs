@@ -236,6 +236,19 @@ export const TOOLS_DOCTORA = [
     },
   },
   {
+    name: "opciones_de_cita",
+    description:
+      "Propone horarios libres de verdad: respeta el horario de ese dia, la hora a la que ya no se dan citas, los bloqueos, lo que ya hay agendado y la duracion del tratamiento. Usala SIEMPRE que la doctora pida opciones, pregunte cuando puede meter a alguien o diga que busques espacio. Nunca propongas horas de tu cabeza ni digas que un dia esta libre: sacalo de aqui.",
+    input_schema: {
+      type: "object",
+      properties: {
+        duracion_min: { type: "number", description: "Cuanto le toma ese tratamiento. Si no sabes, 60." },
+        franja: { type: "string", description: "manana, tarde o cualquiera" },
+        doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
+      },
+    },
+  },
+  {
     name: "buscar_paciente",
     description:
       "Abre el expediente: su teléfono, su plan con cada tratamiento y si ya está hecho, lo que debe, su aseguranza con lo que le queda del año, sus alergias y sus próximas citas. Úsala SIEMPRE antes de agendar, cobrar o tocar el plan de alguien.",
@@ -558,7 +571,20 @@ async function corre(nombre, a, quien, ctx) {
         "citas_v2",
         `fecha=eq.${f}&estado=neq.cancelada&order=hora&limit=40`
       );
-      if (!citas.length) return JSON.stringify({ fecha: f, citas: [], nota: "Ese día no hay nada agendado." });
+      const { reglas: rg } = await agenda.cargar();
+      const hh = agenda.horarioDe(f, rg);
+      let cerrado = null;
+      if (f < hoy()) cerrado = "Ese día ya pasó.";
+      else if (!hh) cerrado = "Ese día no se trabaja.";
+      else if (f === hoy() && agenda.minutosDeAhora() >= hh.cierra)
+        cerrado = "El consultorio de hoy ya cerró; para citas, el día más cercano es otro.";
+      if (!citas.length)
+        return JSON.stringify({
+          fecha: f, citas: [],
+          nota: cerrado
+            ? `No hay nada agendado. ${cerrado} No digas que está libre: para dar horarios usa opciones_de_cita.`
+            : "Ese día no hay nada agendado. Para dar horarios usa opciones_de_cita, no lo supongas.",
+        });
       return {
         fecha: f,
         dia: agenda.fechaEnPalabras(f),
@@ -573,6 +599,26 @@ async function corre(nombre, a, quien, ctx) {
           llego: !!c.llego_en,
           cerrada: !!c.cerrada_en,
         })),
+      };
+    }
+
+    if (nombre === "opciones_de_cita") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const { reglas } = await agenda.cargar();
+      const opciones = await agenda.sugerir({
+        duracion: Number(a.duracion_min) || 60,
+        franja: a.franja || "cualquiera",
+        doctora: a.doctora || "itzel",
+      });
+      const h = agenda.horarioDe(hoy(), reglas);
+      const horario = h
+        ? `${agenda.horaEnPalabras(h.ini)} a ${agenda.horaEnPalabras(h.fin)}`
+        : "hoy no se trabaja";
+      if (!opciones.length)
+        return JSON.stringify({ opciones: [], horario_de_hoy: horario, nota: "No quedo ningun hueco libre en la ventana que maneja la agenda." });
+      return {
+        horario_de_hoy: horario,
+        opciones: opciones.map((o) => ({ fecha: o.fecha, hora: o.hora, cuando: o.cuando })),
       };
     }
 
@@ -1145,7 +1191,7 @@ export async function alClaim(t, plan, fecha) {
 /* ══════════════════════════════════════════════════════════════════
    LO QUE SABE ISABELLA CUANDO HABLA CON LA DOCTORA
    ══════════════════════════════════════════════════════════════════ */
-export function promptDoctora(quien) {
+export function promptDoctora(quien, reglas = null) {
   return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
 
 # Cómo le hablas
@@ -1172,6 +1218,18 @@ Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de 
 # Lo que te llega en fotos
 Si la doctora te manda la foto del corte de la terminal o una radiografía, ya viene leída en el mensaje. Haz lo que diga esa lectura y confirma en una frase.
 
+# Cuando algo te sale mal
+- Lo dices una vez, en media frase, y sigues. No lo vuelvas a sacar en los mensajes que siguen.
+- Nada de disculpas largas ni de repetir lo que hiciste mal. Ya quedó dicho.
+
+# Horarios
+${reglas
+  ? `Entre semana se atiende de ${agenda.horaEnPalabras(reglas.hora_ini)} a ${agenda.horaEnPalabras(reglas.hora_fin)}. El sábado de ${agenda.horaEnPalabras(reglas.sabado_hora_ini)} a ${agenda.horaEnPalabras(reglas.sabado_hora_fin)}, y la última cita del sábado entra a las ${agenda.horaEnPalabras(reglas.sabado_ultima_cita)}. Domingo no.`
+  : ""}
+- Nunca digas que no sabes el horario.
+- **Nunca digas que un día está libre ni propongas horas tú.** Para eso está opciones_de_cita, que ya sabe el horario, lo agendado y la hora a la que cada cita todavía cabe.
+- Una cita tiene que caber completa antes de la hora de cierre. Pásale a opciones_de_cita cuánto dura ese tratamiento.
+
 # Hoy
-Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}).`;
+Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}), y ahorita son las ${agenda.horaEnPalabras(agenda.hhmmDeAhora())}.`;
 }

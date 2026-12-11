@@ -200,7 +200,9 @@ export function diezDigitos(n) {
 /* ─────────── reglas y bloqueos ─────────── */
 
 const REGLAS_DEF = {
-  hora_ini: "09:00", hora_fin: "18:00",
+  hora_ini: "09:00", hora_fin: "18:30",
+  sabado_hora_ini: "08:00", sabado_hora_fin: "16:00",
+  ultima_cita: null, sabado_ultima_cita: "14:00",
   min_citas_dia: 3, tope_citas_dia: 5, min_dias_semana: 3,
   max_opciones: 3, anticipacion_horas: 24, ventana_dias: 14,
   limite_horas_antes: 12, corte_manana: "13:00",
@@ -225,6 +227,23 @@ export async function cargar() {
   catch (e) { /* los tipos son opcionales */ }
   _cache = { reglas, bloqueos, tipos };
   return _cache;
+}
+
+/** La hora de ahorita en Tijuana, como 20:45. */
+export function hhmmDeAhora(d = new Date()) {
+  return hhmm(minutosDeAhora(d));
+}
+
+/** El horario de ESE dia. null = ese dia no se trabaja.
+    `ultima` es la hora mas tarde a la que puede EMPEZAR una cita. */
+export function horarioDe(fecha, reglas) {
+  const d = diaSemana(fecha);
+  if (d === 0) return null;                        // domingo no
+  const sab = d === 6;
+  const ini = sab ? (reglas.sabado_hora_ini || reglas.hora_ini) : reglas.hora_ini;
+  const fin = sab ? (reglas.sabado_hora_fin || reglas.hora_fin) : reglas.hora_fin;
+  const ult = sab ? reglas.sabado_ultima_cita : reglas.ultima_cita;
+  return { abre: min(ini), cierra: min(fin), ultima: ult ? min(ult) : null, ini, fin, ultima_txt: ult || null };
 }
 
 /** ¿ese rango choca con un bloqueo DURO de esa doctora? */
@@ -354,13 +373,14 @@ export async function sugerir({ duracion = 60, doctora = "itzel", franja = "cual
   const porDia = {};
   for (const c of citas) (porDia[c.fecha] ||= []).push(c);
 
-  const abre = min(reglas.hora_ini), cierra = min(reglas.hora_fin);
   const corte = min(reglas.corte_manana);
   const opciones = [];
 
   for (let i = 0; i <= ventana; i++) {
     const fecha = sumaDias(hoy, i);
-    if (diaSemana(fecha) === 0) continue;                       // domingo no
+    const horario = horarioDe(fecha, reglas);
+    if (!horario) continue;                                     // domingo no
+    const { abre, cierra, ultima } = horario;
     const delDia = porDia[fecha] || [];
     if (delDia.length >= Number(reglas.tope_citas_dia || 5)) continue; // día lleno
 
@@ -373,6 +393,7 @@ export async function sugerir({ duracion = 60, doctora = "itzel", franja = "cual
     puntosDia -= i * 3;                 // mejor pronto
 
     for (let t = abre; t + duracion <= cierra; t += 30) {
+      if (ultima != null && t > ultima) break;   // ya no se dan citas a esa hora
       const minutosDesdeHoy = i * 24 * 60 + t;
       if (minutosDesdeHoy < desdeMin) continue;                 // muy pegado
       if (franja === "manana" && t > corte) continue;
