@@ -11,7 +11,8 @@
 import { leerChat, guardarChat, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
 import { sb, sbPatch, mandaCorreo, correoDeCita, fechaLarga, hora12 } from "./lib/correos.mjs";
 
-export const config = { path: "/api/mensajes", schedule: "7 * * * *" };
+// Una funcion programada NO puede llevar path propio: Netlify lo rechaza.
+export const config = { schedule: "7 * * * *" };
 
 const json = (d, s = 200) =>
   new Response(JSON.stringify(d), { status: s, headers: { "Content-Type": "application/json" } });

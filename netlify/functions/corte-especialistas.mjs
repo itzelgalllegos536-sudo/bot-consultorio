@@ -8,7 +8,8 @@
 
 import { sb, mandaCorreo, correoDeCorte } from "./lib/correos.mjs";
 
-export const config = { path: "/api/corte-especialistas", schedule: "0 4 * * 1" }; // domingo 8 pm Tijuana
+// Una funcion programada NO puede llevar path propio: Netlify lo rechaza.
+export const config = { schedule: "0 4 * * 1" }; // domingo 8 pm Tijuana
 
 const json = (d, s = 200) =>
   new Response(JSON.stringify(d), { status: s, headers: { "Content-Type": "application/json" } });
