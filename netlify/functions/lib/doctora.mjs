@@ -4,7 +4,7 @@
 //  Cuando el mensaje viene de un número que está en staff_v2, Isabella
 //  deja de ser la asistente de los pacientes y se vuelve la del
 //  consultorio: mueve la agenda, abre expedientes, agrega al plan,
-//  cobra, arma claims y archiva radiografías.
+//  cobra, arma claims, archiva documentos y deja notas importantes.
 //
 //  Todo lo que hace cae en la MISMA base del portal, así que el portal
 //  se mueve solo. Y todo queda en staff_log_v2.
@@ -509,6 +509,35 @@ export const TOOLS_DOCTORA = [
         fecha: { type: "string", description: "El día en que se tomó. Si no dice, hoy." },
       },
       required: ["paciente_id"],
+    },
+  },
+  {
+    name: "guardar_en_expediente",
+    description:
+      "Archiva en el expediente del paciente la foto o el documento que la doctora acaba de mandar: un plan de pagos firmado, un consentimiento, un estudio, lo que sea que no es radiografia. Si no dijo de que paciente es, preguntale primero. Para radiografias usa guardar_radiografia.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        titulo: { type: "string", description: "De que es. Por ejemplo: plan de pagos firmado." },
+        fecha: { type: "string", description: "El dia del documento. Si no dice, hoy." },
+      },
+      required: ["paciente_id", "titulo"],
+    },
+  },
+  {
+    name: "nota_importante",
+    description:
+      "Deja una nota fija arriba del expediente, de las que cambian algo de aqui en adelante: un cambio de mensualidad, un acuerdo de pago, una alergia, algo que hay que ver antes de atenderlo. No es para el historial del dia. Si la doctora dice desde cuando aplica, ponlo en desde.",
+    input_schema: {
+      type: "object",
+      properties: {
+        paciente_id: { type: "string" },
+        titulo: { type: "string", description: "De que es. Por ejemplo: cambio de mensualidad." },
+        texto: { type: "string", description: "Lo que hay que saber, completo." },
+        desde: { type: "string", description: "AAAA-MM-DD en que empieza a aplicar. Vacio si aplica desde ya." },
+      },
+      required: ["paciente_id", "texto"],
     },
   },
   {
@@ -1063,6 +1092,49 @@ async function corre(nombre, a, quien, ctx) {
       });
     }
 
+    if (nombre === "guardar_en_expediente") {
+      if (!puede("documentos")) return "No tienes permiso para los documentos.";
+      const foto = chat?.ultimaFoto;
+      if (!foto?.url) return "No tengo una foto reciente. Pidele que la vuelva a mandar.";
+      const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
+      if (!pac) return "No encontre a ese paciente.";
+      const f = a.fecha || hoy();
+      const doc = await sbPost("documentos_v2", {
+        paciente_id: a.paciente_id,
+        tipo: "documento",
+        nombre: a.titulo,
+        url: foto.url,
+        fecha: f,
+        origen: "whatsapp",
+      });
+      return {
+        guardado: true,
+        documento_id: doc?.id || null,
+        paciente: `${pac.nombre || ""} ${pac.apellidos || ""}`.trim(),
+        que_decir: `Quedo en el expediente como "${a.titulo}".`,
+      };
+    }
+
+    if (nombre === "nota_importante") {
+      if (!puede("documentos")) return "No tienes permiso para el expediente.";
+      const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
+      if (!pac) return "No encontre a ese paciente.";
+      await sbPost("notas_clinicas_v2", {
+        paciente_id: a.paciente_id,
+        tipo: "importante",
+        titulo: a.titulo || null,
+        texto: a.texto,
+        desde: a.desde || null,
+      });
+      return {
+        guardado: true,
+        paciente: `${pac.nombre || ""} ${pac.apellidos || ""}`.trim(),
+        que_decir: a.desde
+          ? `Quedo fija arriba de su expediente, marcada desde el ${a.desde}.`
+          : "Quedo fija arriba de su expediente.",
+      };
+    }
+
     if (nombre === "guardar_corte_terminal") {
       if (!puede("dinero")) return "No tienes permiso para el dinero.";
       const foto = chat?.ultimaFoto;
@@ -1216,7 +1288,7 @@ Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de 
 - Si una herramienta falla, dilo tal cual. No digas que quedó hecho si no quedó.
 
 # Lo que te llega en fotos
-Si la doctora te manda la foto del corte de la terminal o una radiografía, ya viene leída en el mensaje. Haz lo que diga esa lectura y confirma en una frase.
+Si la doctora te manda la foto del corte de la terminal o una radiografía, ya viene leída en el mensaje. Haz lo que diga esa lectura y confirma en una frase. Si te manda otra cosa —un plan de pagos firmado, un consentimiento, un estudio— y te dice de quién es, archívala con guardar_en_expediente. Y si te dicta algo que hay que tener presente de ahí en adelante, como un cambio de mensualidad o un acuerdo, déjalo con nota_importante en vez de solo contestarle.
 
 # Cuando algo te sale mal
 - Lo dices una vez, en media frase, y sigues. No lo vuelvas a sacar en los mensajes que siguen.
