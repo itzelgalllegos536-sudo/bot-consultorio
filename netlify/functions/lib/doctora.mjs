@@ -169,12 +169,15 @@ async function buscaPacientes(texto) {
 async function resumenPaciente(pid) {
   const [pac] = await sbGet("pacientes_v2", `id=eq.${pid}`);
   if (!pac) return null;
-  const [segs, planes, citas, pagos] = await Promise.all([
+  const [segs, planes, citas, pagos, notas, docs] = await Promise.all([
     sbGet("seguros_v2", `paciente_id=eq.${pid}&order=created_at.desc&limit=1`).catch(() => []),
     sbGet("planes_v2", `paciente_id=eq.${pid}&order=created_at.desc`).catch(() => []),
     sbGet("citas_v2", `paciente_id=eq.${pid}&fecha=gte.${hoy()}&estado=in.(pendiente,confirmada,apartada)&order=fecha&limit=4`).catch(() => []),
     sbGet("pagos_v2", `paciente_id=eq.${pid}&select=monto,moneda,fecha,plan_id`).catch(() => []),
+    sbGet("notas_clinicas_v2", `paciente_id=eq.${pid}&order=created_at.desc&limit=12`).catch(() => []),
+    sbGet("documentos_v2", `paciente_id=eq.${pid}&order=fecha.desc&limit=6`).catch(() => []),
   ]);
+  const esImportante = (n) => n.importante === true || n.tipo === "importante";
   const plan = planes.find((p) => p.estado === "activo") || planes[0] || null;
   let trats = [];
   if (plan)
@@ -210,6 +213,20 @@ async function resumenPaciente(pid) {
       claim: t.reclamo_estado || null,
     })),
     debe: Math.max(0, Math.round((hecho - pagado) * 100) / 100),
+    /* Lo que hay que saber de este paciente antes de atenderlo */
+    notas_importantes: notas.filter(esImportante).map((n) => ({
+      titulo: n.titulo || null,
+      dice: n.texto,
+      aplica_desde: n.desde || null,
+    })),
+    ultimas_notas: notas.filter((n) => !esImportante(n)).slice(0, 3).map((n) => ({
+      fecha: String(n.fecha || n.created_at || "").slice(0, 10),
+      dice: n.texto,
+    })),
+    documentos: docs.map((d) => ({
+      que: d.titulo || d.nombre || d.tipo,
+      fecha: d.fecha || null,
+    })),
     proximas_citas: citas.map((c) => ({
       cita_id: c.id,
       cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
