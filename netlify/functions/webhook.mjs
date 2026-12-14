@@ -119,12 +119,22 @@ async function atiendeFoto(msg, chat) {
     const buffer = Buffer.from(body);
     const base64 = buffer.toString("base64");
     const limpio = /^image\/(jpeg|png|webp|gif)$/.test(mime) ? mime : "image/jpeg";
-    const lectura = await leeFoto(base64, limpio);
+    /* Si la lectura falla, la foto NO se pierde: se sube igual y queda
+       a la mano para archivarla. */
+    let lectura = null;
+    try {
+      lectura = await leeFoto(base64, limpio);
+    } catch (e) {
+      console.error("No pude leer la foto, pero la guardo:", e.message);
+    }
 
-    const carpeta = lectura.tipo === "corte_terminal" ? "cortes"
-                  : lectura.tipo === "radiografia" ? "radiografias" : "documentos";
+    const carpeta = lectura?.tipo === "corte_terminal" ? "cortes"
+                  : lectura?.tipo === "radiografia" ? "radiografias" : "documentos";
     const url = await subeFoto(buffer, limpio, carpeta);
-    chat.ultimaFoto = { lectura, url, ts: Date.now() };
+    chat.ultimaFoto = { lectura: lectura || { tipo: "otra" }, url, ts: Date.now() };
+
+    if (!lectura)
+      return "[Mandó una foto. No alcancé a leer qué es, pero ya la tengo a la mano: si te dice de quién es, archívala con guardar_en_expediente.]";
 
     if (lectura.tipo === "corte_terminal" && lectura.seguro !== false && lectura.bruto) {
       const r = await guardaCorte(lectura, url);

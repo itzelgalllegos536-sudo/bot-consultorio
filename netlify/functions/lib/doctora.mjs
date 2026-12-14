@@ -73,6 +73,16 @@ function errorCorto(e) {
   return t.slice(0, 300);
 }
 
+/* La tabla de notas pide una "huella" que no acepta vacio: es la firma
+   del contenido, para no guardar la misma nota dos veces. Se saca del
+   propio texto, asi que la misma nota siempre da la misma huella. */
+function huellaDe(txt) {
+  const t = String(txt || "");
+  let h = 0;
+  for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) % 2147483647;
+  return String(h);
+}
+
 async function guardaFlexible(tabla, fila) {
   const sobras = [];
   let cuerpo = { ...fila };
@@ -1194,6 +1204,7 @@ async function corre(nombre, a, quien, ctx) {
         tipo: "evolucion",
         importante: true,
         fecha: hoy(),
+        huella: huellaDe(`${a.paciente_id}|${a.titulo || ""}|${a.texto}`),
         titulo: a.titulo || null,
         desde: a.desde || null,
         /* Si la tabla todavia no tiene titulo ni desde, el texto los
