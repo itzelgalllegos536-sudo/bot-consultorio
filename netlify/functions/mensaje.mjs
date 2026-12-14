@@ -22,9 +22,49 @@ export const config = { path: "/api/mensaje" };
 
 const SB_URL = process.env.SB_URL || process.env.SUPABASE_URL;
 const SB_KEY = process.env.SB_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
-const PLANTILLA = process.env.WA_TEMPLATE_RECORDATORIO || "";
 const IDIOMA = process.env.WA_TEMPLATE_IDIOMA || "es_MX";
 const IDIOMA_EN = process.env.WA_TEMPLATE_IDIOMA_EN || "en_US";
+
+/* Con la ventana cerrada WhatsApp solo deja plantilla aprobada. Se usa
+   la misma que ya manda las confirmaciones. Meta rechaza la plantilla
+   (#132001) cuando el nombre no existe O cuando existe pero en otro
+   idioma: casi siempre esta aprobada como "es" y se pide como "es_MX".
+   Por eso se prueban los nombres que haya puestos, cada uno con los
+   idiomas que usa Meta para espanol, y se usa el primero que pegue. */
+const NOMBRES = [
+  process.env.WA_TEMPLATE_CONFIRMA,
+  process.env.WA_TEMPLATE_RECORDATORIO,
+  process.env.WA_TEMPLATE_SEGUNDO,
+].filter(Boolean);
+const PLANTILLA = NOMBRES[0] || "";
+
+const idiomasDe = (base) => [...new Set([base, "es", "es_MX", "es_ES"])];
+
+async function mandaPlantillaComoSea(wa, params, en) {
+  const idiomas = en ? [...new Set([IDIOMA_EN, "en", "en_US"])] : idiomasDe(IDIOMA);
+  const fallos = [];
+  for (const nombre of NOMBRES) {
+    for (const idioma of idiomas) {
+      try {
+        await enviarPlantilla(wa, nombre, params, idioma);
+        console.log("Plantilla que si jalo:", nombre, idioma);
+        return { nombre, idioma };
+      } catch (e) {
+        const msg = String(e.message || "");
+        fallos.push(`${nombre} (${idioma})`);
+        /* si no es problema de nombre/idioma, no tiene caso seguir
+           probando: es token, numero o limite de Meta */
+        if (!/132001|132000|does not exist|no existe/i.test(msg)) throw e;
+      }
+    }
+  }
+  const e = new Error(
+    "WhatsApp no reconoce ninguna plantilla. Probe: " + fallos.join(", ") +
+    ". Revisa el nombre y el idioma en el Administrador de WhatsApp."
+  );
+  e.plantillas = fallos;
+  throw e;
+}
 
 /* El portal vive en otro dominio, así que el navegador pide permiso
    antes de llamar aquí. */
@@ -99,11 +139,11 @@ export default async (req) => {
       const params = Array.isArray(b.parametros) && b.parametros.length
         ? b.parametros
         : [String(b.nombre || "").split(" ")[0] || "paciente", String(b.cuando || "")];
-      await enviarPlantilla(wa, PLANTILLA, params, b.en ? IDIOMA_EN : IDIOMA);
+      const usada = await mandaPlantillaComoSea(wa, params, b.en);
       chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
       chat.actualizado = Date.now();
       await guardarChat(chat);
-      return json({ ok: true, como: "plantilla" });
+      return json({ ok: true, como: "plantilla", plantilla: usada.nombre, idioma: usada.idioma });
     }
 
     return json({
