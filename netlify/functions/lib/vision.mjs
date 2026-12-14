@@ -163,11 +163,13 @@ export async function guardaRadiografia(lectura, urlFoto, pistas) {
   if (f > hoy())
     return { que_decir: "Esa fecha todavía no llega; la radiografía se guarda con la fecha en que se tomó." };
 
-  const doc = await sbPost("documentos_v2", {
+  const comoSeLlama = `${lectura.clase || "radiografía"}${pieza ? " " + pieza : ""}`;
+  const doc = await guardaFlexible("documentos_v2", {
     paciente_id,
     tipo: lectura.clase === "panoramica" ? "panoramica"
         : lectura.clase === "bitewing" ? "bitewing" : "periapical",
-    nombre: `${lectura.clase || "radiografía"}${pieza ? " " + pieza : ""}`,
+    titulo: comoSeLlama,
+    nombre: comoSeLlama,
     url: urlFoto || null,
     pieza: pieza || null,
     fecha: f,
@@ -186,6 +188,23 @@ export async function guardaRadiografia(lectura, urlFoto, pistas) {
       ? null
       : "No se alcanza a saber de qué diente es. Pregúntale, para que quede en su lugar.",
   };
+}
+
+/* Guardar sin que una columna de menos tire todo. Si la tabla no tiene
+   esa columna, Postgres contesta "Could not find the 'X' column": la
+   quitamos y volvemos a intentar con lo que si cabe. */
+async function guardaFlexible(tabla, fila) {
+  let cuerpo = { ...fila };
+  for (let i = 0; i < 8; i++) {
+    try {
+      return await sbPost(tabla, cuerpo);
+    } catch (e) {
+      const m = String(e.message || "").match(/Could not find the '([^']+)' column/);
+      if (!m || !(m[1] in cuerpo)) throw e;
+      delete cuerpo[m[1]];
+    }
+  }
+  throw new Error(`${tabla}: no se pudo guardar`);
 }
 
 /** Sube la foto a Supabase y devuelve su liga. Si no se puede, null. */
