@@ -121,7 +121,8 @@ async function atiendeFoto(msg, chat) {
     const limpio = /^image\/(jpeg|png|webp|gif)$/.test(mime) ? mime : "image/jpeg";
     const lectura = await leeFoto(base64, limpio);
 
-    const carpeta = lectura.tipo === "corte_terminal" ? "cortes" : "radiografias";
+    const carpeta = lectura.tipo === "corte_terminal" ? "cortes"
+                  : lectura.tipo === "radiografia" ? "radiografias" : "documentos";
     const url = await subeFoto(buffer, limpio, carpeta);
     chat.ultimaFoto = { lectura, url, ts: Date.now() };
 
@@ -135,7 +136,7 @@ async function atiendeFoto(msg, chat) {
       return `[Es una radiografía ${lectura.clase || ""}${
         lectura.dientes?.length ? ", se alcanzan a ver los dientes " + lectura.dientes.join(", ") : ""
       }. Todavía NO la archivé. Si la doctora dijo de qué paciente es, búscalo y usa guardar_radiografia; si no lo dijo, pregúntale de quién es.]`;
-    return `[Mandó una foto: ${lectura.describe || "no reconocí qué es"}. Pregúntale qué quiere que haga con ella.]`;
+    return `[Mandó una foto: ${lectura.describe || "no reconocí qué es"}. Si es un documento del paciente (un plan de pagos firmado, un consentimiento, un estudio) y ya sabes de quién es, archívala con guardar_en_expediente; si no sabes de quién es o qué es, pregúntale.]`;
   } catch (e) {
     console.error("No pude leer la foto:", e.message);
     return "[Mandó una foto pero no la pude abrir. Pídele que la vuelva a mandar.]";

@@ -52,6 +52,28 @@ async function bitacora(quien, accion, detalle, resultado) {
 /* ─────────── utilidades ─────────── */
 
 const hoy = () => agenda.hoyISO();
+
+/* Guardar sin que una columna de menos tire todo.
+   Si la tabla todavia no tiene una columna (porque falta correr el SQL),
+   Postgres contesta "Could not find the 'X' column". En vez de tronar,
+   la quitamos y volvemos a intentar: se guarda lo que si cabe y se
+   reporta lo que se quedo fuera. */
+async function guardaFlexible(tabla, fila) {
+  const sobras = [];
+  let cuerpo = { ...fila };
+  for (let i = 0; i < 8; i++) {
+    try {
+      const guardado = await sbPost(tabla, cuerpo);
+      return { guardado, sobras };
+    } catch (e) {
+      const m = String(e.message || "").match(/Could not find the '([^']+)' column/);
+      if (!m || !(m[1] in cuerpo)) throw e;
+      sobras.push(m[1]);
+      delete cuerpo[m[1]];
+    }
+  }
+  throw new Error(`${tabla}: no se pudo guardar`);
+}
 const periodoDe = (iso) => String(iso || hoy()).slice(0, 7);
 
 /** FDI → Universal, el número que usan las aseguranzas */
@@ -1099,17 +1121,31 @@ async function corre(nombre, a, quien, ctx) {
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
       if (!pac) return "No encontre a ese paciente.";
       const f = a.fecha || hoy();
-      const doc = await sbPost("documentos_v2", {
-        paciente_id: a.paciente_id,
-        tipo: "documento",
-        nombre: a.titulo,
-        url: foto.url,
-        fecha: f,
-        origen: "whatsapp",
-      });
+      let res;
+      try {
+        res = await guardaFlexible("documentos_v2", {
+          paciente_id: a.paciente_id,
+          tipo: "documento",
+          nombre: a.titulo,
+          titulo: a.titulo,
+          url: foto.url,
+          fecha: f,
+          origen: "whatsapp",
+        });
+      } catch (e) {
+        /* Algunas tablas solo aceptan ciertos tipos de documento */
+        res = await guardaFlexible("documentos_v2", {
+          paciente_id: a.paciente_id,
+          tipo: "foto",
+          nombre: a.titulo,
+          titulo: a.titulo,
+          url: foto.url,
+          fecha: f,
+        });
+      }
       return {
         guardado: true,
-        documento_id: doc?.id || null,
+        documento_id: res.guardado?.id || null,
         paciente: `${pac.nombre || ""} ${pac.apellidos || ""}`.trim(),
         que_decir: `Quedo en el expediente como "${a.titulo}".`,
       };
@@ -1119,16 +1155,21 @@ async function corre(nombre, a, quien, ctx) {
       if (!puede("documentos")) return "No tienes permiso para el expediente.";
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
       if (!pac) return "No encontre a ese paciente.";
-      await sbPost("notas_clinicas_v2", {
+      const encabezado = a.titulo ? `${a.titulo}: ` : "";
+      const vigencia = a.desde ? ` (aplica desde el ${a.desde})` : "";
+      const { sobras } = await guardaFlexible("notas_clinicas_v2", {
         paciente_id: a.paciente_id,
         tipo: "importante",
         titulo: a.titulo || null,
-        texto: a.texto,
         desde: a.desde || null,
+        /* Si la tabla todavia no tiene titulo ni desde, el texto los
+           lleva adentro para que no se pierda el dato. */
+        texto: `${encabezado}${a.texto}${vigencia}`,
       });
       return {
         guardado: true,
         paciente: `${pac.nombre || ""} ${pac.apellidos || ""}`.trim(),
+        incompleto: sobras.length ? sobras : undefined,
         que_decir: a.desde
           ? `Quedo fija arriba de su expediente, marcada desde el ${a.desde}.`
           : "Quedo fija arriba de su expediente.",
