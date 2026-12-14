@@ -1159,7 +1159,10 @@ async function corre(nombre, a, quien, ctx) {
       const vigencia = a.desde ? ` (aplica desde el ${a.desde})` : "";
       const { sobras } = await guardaFlexible("notas_clinicas_v2", {
         paciente_id: a.paciente_id,
-        tipo: "importante",
+        /* La importancia va en su propia bandera: el tipo de la tabla
+           tiene una lista cerrada y no acepta valores nuevos. */
+        tipo: "evolucion",
+        importante: true,
         titulo: a.titulo || null,
         desde: a.desde || null,
         /* Si la tabla todavia no tiene titulo ni desde, el texto los
