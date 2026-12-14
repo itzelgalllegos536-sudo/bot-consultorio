@@ -1175,30 +1175,17 @@ async function corre(nombre, a, quien, ctx) {
       try {
         res = await guardaFlexible("documentos_v2", {
           paciente_id: a.paciente_id,
-          tipo: "documento",
-          nombre: a.titulo,
           titulo: a.titulo,
           url: foto.url,
           fecha: f,
           origen: "whatsapp",
         });
       } catch (e) {
-        /* Algunas tablas solo aceptan ciertos tipos de documento */
-        try {
-          res = await guardaFlexible("documentos_v2", {
-            paciente_id: a.paciente_id,
-            tipo: "foto",
-            titulo: a.titulo,
-            url: foto.url,
-            fecha: f,
-          });
-        } catch (e2) {
-          return {
-            guardado: false,
-            error_tecnico: errorCorto(e2),
-            que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
-          };
-        }
+        return {
+          guardado: false,
+          error_tecnico: errorCorto(e),
+          que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
+        };
       }
       return {
         guardado: true,
@@ -1218,11 +1205,9 @@ async function corre(nombre, a, quien, ctx) {
       try {
       ({ sobras } = await guardaFlexible("notas_clinicas_v2", {
         paciente_id: a.paciente_id,
-        /* La importancia va en su propia bandera: el tipo de la tabla
-           tiene una lista cerrada y no acepta valores nuevos. */
-        tipo: "evolucion",
+        /* La tabla no tiene columna de fecha, y "tipo" trae su propio
+           valor por omision. La importancia va en su bandera. */
         importante: true,
-        fecha: hoy(),
         huella: huellaDe(`${a.paciente_id}|${a.titulo || ""}|${a.texto}`),
         titulo: a.titulo || null,
         desde: a.desde || null,
