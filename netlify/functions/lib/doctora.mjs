@@ -58,6 +58,21 @@ const hoy = () => agenda.hoyISO();
    Postgres contesta "Could not find the 'X' column". En vez de tronar,
    la quitamos y volvemos a intentar: se guarda lo que si cabe y se
    reporta lo que se quedo fuera. */
+/* Postgres contesta un JSON largo. Lo que sirve para arreglar es el
+   "message", que nombra la columna, no el renglon completo. */
+function errorCorto(e) {
+  const t = String(e?.message || e || "");
+  const i = t.indexOf("{");
+  if (i >= 0) {
+    try {
+      const j = JSON.parse(t.slice(i));
+      const partes = [j.code, j.message, j.hint].filter(Boolean).join(" · ");
+      if (partes) return partes.slice(0, 300);
+    } catch (_) {}
+  }
+  return t.slice(0, 300);
+}
+
 async function guardaFlexible(tabla, fila) {
   const sobras = [];
   let cuerpo = { ...fila };
@@ -1117,7 +1132,13 @@ async function corre(nombre, a, quien, ctx) {
     if (nombre === "guardar_en_expediente") {
       if (!puede("documentos")) return "No tienes permiso para los documentos.";
       const foto = chat?.ultimaFoto;
-      if (!foto?.url) return "No tengo una foto reciente. Pidele que la vuelva a mandar.";
+      if (!foto) return "No tengo una foto reciente. Pidele que la vuelva a mandar.";
+      if (!foto.url)
+        return {
+          guardado: false,
+          error_tecnico: "la foto llego pero no se pudo subir al almacenamiento (bucket fotos)",
+          que_decir: "Pasale a la doctora el error_tecnico TAL CUAL para que lo pueda mandar a arreglar.",
+        };
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
       if (!pac) return "No encontre a ese paciente.";
       const f = a.fecha || hoy();
@@ -1145,7 +1166,7 @@ async function corre(nombre, a, quien, ctx) {
         } catch (e2) {
           return {
             guardado: false,
-            error_tecnico: String(e2.message || e2).slice(0, 400),
+            error_tecnico: errorCorto(e2),
             que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
           };
         }
@@ -1172,6 +1193,7 @@ async function corre(nombre, a, quien, ctx) {
            tiene una lista cerrada y no acepta valores nuevos. */
         tipo: "evolucion",
         importante: true,
+        fecha: hoy(),
         titulo: a.titulo || null,
         desde: a.desde || null,
         /* Si la tabla todavia no tiene titulo ni desde, el texto los
@@ -1182,7 +1204,7 @@ async function corre(nombre, a, quien, ctx) {
         /* Que el error salga tal cual: sin verlo no se puede arreglar */
         return {
           guardado: false,
-          error_tecnico: String(e.message || e).slice(0, 400),
+          error_tecnico: errorCorto(e),
           que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
         };
       }
