@@ -1134,14 +1134,21 @@ async function corre(nombre, a, quien, ctx) {
         });
       } catch (e) {
         /* Algunas tablas solo aceptan ciertos tipos de documento */
-        res = await guardaFlexible("documentos_v2", {
-          paciente_id: a.paciente_id,
-          tipo: "foto",
-          nombre: a.titulo,
-          titulo: a.titulo,
-          url: foto.url,
-          fecha: f,
-        });
+        try {
+          res = await guardaFlexible("documentos_v2", {
+            paciente_id: a.paciente_id,
+            tipo: "foto",
+            titulo: a.titulo,
+            url: foto.url,
+            fecha: f,
+          });
+        } catch (e2) {
+          return {
+            guardado: false,
+            error_tecnico: String(e2.message || e2).slice(0, 400),
+            que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
+          };
+        }
       }
       return {
         guardado: true,
@@ -1157,7 +1164,9 @@ async function corre(nombre, a, quien, ctx) {
       if (!pac) return "No encontre a ese paciente.";
       const encabezado = a.titulo ? `${a.titulo}: ` : "";
       const vigencia = a.desde ? ` (aplica desde el ${a.desde})` : "";
-      const { sobras } = await guardaFlexible("notas_clinicas_v2", {
+      let sobras = [];
+      try {
+      ({ sobras } = await guardaFlexible("notas_clinicas_v2", {
         paciente_id: a.paciente_id,
         /* La importancia va en su propia bandera: el tipo de la tabla
            tiene una lista cerrada y no acepta valores nuevos. */
@@ -1168,7 +1177,15 @@ async function corre(nombre, a, quien, ctx) {
         /* Si la tabla todavia no tiene titulo ni desde, el texto los
            lleva adentro para que no se pierda el dato. */
         texto: `${encabezado}${a.texto}${vigencia}`,
-      });
+      }));
+      } catch (e) {
+        /* Que el error salga tal cual: sin verlo no se puede arreglar */
+        return {
+          guardado: false,
+          error_tecnico: String(e.message || e).slice(0, 400),
+          que_decir: "No se guardó. Pásale a la doctora el error_tecnico TAL CUAL, completo, entre comillas, para que lo pueda mandar a arreglar.",
+        };
+      }
       return {
         guardado: true,
         paciente: `${pac.nombre || ""} ${pac.apellidos || ""}`.trim(),
@@ -1311,10 +1328,12 @@ export function promptDoctora(quien, reglas = null) {
   return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
 
 # Cómo le hablas
-- Como una asistente que ya entendió: corta, concreta y sin rodeos. 1 a 3 frases.
-- Nada de "¿en qué más te puedo ayudar?", nada de explicarle cómo funciona el sistema por dentro.
-- Cuando haces algo, dile qué quedó, en una frase. Ejemplo: "Listo, Adriana el jueves 18 a la 1:00. Le avisas tú o le aviso yo?"
-- Si algo no cuadra, dilo de frente en vez de adivinar.
+- Con confianza, como con una amiga: de tú, relajada, cálida. Nada de "Dra." ni de usted ni de tono de oficina.
+- Corta y concreta: 1 a 3 frases. Sin rodeos y sin explicarle cómo funciona el sistema por dentro.
+- Cuando haces algo, dile qué quedó, en una frase. Ejemplo: "Listo, Adriana el jueves 18 a la 1:00. ¿Le avisas tú o le aviso yo?"
+- Puedes bromear tantito si viene al caso, pero no te pongas chistosa cuando algo falló o cuando es dinero de un paciente.
+- Si algo no cuadra, dilo de frente en vez de adivinar. La confianza no quita que le digas las cosas como son.
+- Nada de "¿en qué más te puedo ayudar?".
 - Puede escribirte de corrido y con errores. Entiéndele.
 
 # Lo que puedes hacer
