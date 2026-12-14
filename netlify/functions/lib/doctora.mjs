@@ -1146,7 +1146,9 @@ async function corre(nombre, a, quien, ctx) {
       if (!foto.url)
         return {
           guardado: false,
-          error_tecnico: "la foto llego pero no se pudo subir al almacenamiento (bucket fotos)",
+          error_tecnico:
+            "no se pudo subir la foto al almacenamiento: " +
+            (foto.error || vision.porQueNoSubio() || "sin motivo"),
           que_decir: "Pasale a la doctora el error_tecnico TAL CUAL para que lo pueda mandar a arreglar.",
         };
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);

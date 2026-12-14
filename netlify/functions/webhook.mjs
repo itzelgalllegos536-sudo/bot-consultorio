@@ -10,7 +10,7 @@ import {
 } from "./lib/comun.mjs";
 import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
-import { leeFoto, guardaCorte, subeFoto } from "./lib/vision.mjs";
+import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
 export const config = { path: "/webhook" };
 
@@ -131,7 +131,12 @@ async function atiendeFoto(msg, chat) {
     const carpeta = lectura?.tipo === "corte_terminal" ? "cortes"
                   : lectura?.tipo === "radiografia" ? "radiografias" : "documentos";
     const url = await subeFoto(buffer, limpio, carpeta);
-    chat.ultimaFoto = { lectura: lectura || { tipo: "otra" }, url, ts: Date.now() };
+    chat.ultimaFoto = {
+      lectura: lectura || { tipo: "otra" },
+      url,
+      error: url ? null : porQueNoSubio(),
+      ts: Date.now(),
+    };
 
     if (!lectura)
       return "[Mandó una foto. No alcancé a leer qué es, pero ya la tengo a la mano: si te dice de quién es, archívala con guardar_en_expediente.]";

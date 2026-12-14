@@ -207,6 +207,10 @@ async function guardaFlexible(tabla, fila) {
   throw new Error(`${tabla}: no se pudo guardar`);
 }
 
+/* Por qué no se pudo subir la última foto. Sirve para decirlo tal cual. */
+export let ultimoFalloFoto = null;
+export const porQueNoSubio = () => ultimoFalloFoto;
+
 /** Sube la foto a Supabase y devuelve su liga. Si no se puede, null. */
 export async function subeFoto(buffer, mime, carpeta) {
   try {
@@ -216,6 +220,8 @@ export async function subeFoto(buffer, mime, carpeta) {
     const bucket = process.env.BUCKET_FOTOS || "fotos";
     return await sbSubir(bucket, ruta, buffer, mime);
   } catch (e) {
+    /* El motivo se guarda para poder decirlo, en vez de solo "no se pudo" */
+    ultimoFalloFoto = String(e.message || e).slice(0, 220);
     console.error("No pude subir la foto:", e.message);
     return null;
   }
