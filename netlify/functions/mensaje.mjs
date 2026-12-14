@@ -138,7 +138,9 @@ export default async (req) => {
     if (PLANTILLA) {
       const params = Array.isArray(b.parametros) && b.parametros.length
         ? b.parametros
-        : [String(b.nombre || "").split(" ")[0] || "paciente", String(b.cuando || "")];
+        : [String(b.nombre || "").split(" ")[0] || "paciente",
+           String(b.dra || "Dra. Itzel Gallegos"),
+           String(b.cuando || "")];
       const usada = await mandaPlantillaComoSea(wa, params, b.en);
       chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
       chat.actualizado = Date.now();

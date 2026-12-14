@@ -73,7 +73,27 @@ export async function enviarTexto(to, body) {
  * últimas 24 horas. Si la plantilla no existe o no está aprobada, Meta
  * rechaza el mensaje: por eso aquí truena en vez de quedarse callado.
  */
+/* La plantilla de confirmacion paso de dos variables a tres (se le
+   agrego la doctora en medio). Mientras Meta aprueba la nueva, la
+   vieja sigue activa y espera dos: si contesta que no cuadran los
+   parametros, se reintenta sin la doctora. Asi el bot funciona antes
+   y despues de la aprobacion, sin tener que cuadrar el deploy con la
+   revision de Meta. */
 export async function enviarPlantilla(to, plantilla, parametros = [], idioma = "es_MX") {
+  try {
+    return await mandaPlantilla(to, plantilla, parametros, idioma);
+  } catch (e) {
+    const falloDeParametros =
+      /132000|number of parameters|param(eter)?s? (do(es)? not match|mismatch)/i.test(e.message || "");
+    if (falloDeParametros && parametros.length === 3) {
+      console.warn("La plantilla todavia espera dos variables; va sin la doctora.");
+      return await mandaPlantilla(to, plantilla, [parametros[0], parametros[2]], idioma);
+    }
+    throw e;
+  }
+}
+
+async function mandaPlantilla(to, plantilla, parametros = [], idioma = "es_MX") {
   const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
     method: "POST",
     headers: {
