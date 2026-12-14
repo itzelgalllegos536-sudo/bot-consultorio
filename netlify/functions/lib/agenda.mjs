@@ -11,9 +11,13 @@
 
 // Los nombres de las variables cambiaron con el tiempo: se aceptan los dos,
 // para que no haya que volver a copiar la llave cada vez que algo se renombra.
-const SB_URL =
+// Sin espacios ni diagonal al final: el almacenamiento es quisquilloso con
+// la direccion y contesta "TenantNotFound" si le llega con basura.
+const SB_URL = String(
   process.env.SB_URL ||
-  process.env.SUPABASE_URL;
+  process.env.SUPABASE_URL ||
+  ""
+).trim().replace(/\/+$/, "");
 const SB_KEY =
   process.env.SB_KEY ||
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -88,7 +92,13 @@ export async function sbSubir(bucket, ruta, cuerpo, mime) {
     },
     body: cuerpo,
   });
-  if (!r.ok) throw new Error(`storage: ${await r.text()}`);
+  if (!r.ok) {
+    /* Decir a que direccion se le pidio: sin eso no se puede saber si el
+       problema es la direccion del proyecto o el bucket. */
+    let donde = SB_URL;
+    try { donde = new URL(SB_URL).host; } catch (e) {}
+    throw new Error(`storage (${donde}, bucket ${bucket}): ${await r.text()}`);
+  }
   return `${SB_URL}/storage/v1/object/public/${bucket}/${ruta}`;
 }
 
