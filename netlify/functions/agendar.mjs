@@ -1,0 +1,306 @@
+/* ═══════════════════════════════════════════════════════════════════
+   LA AUTOAGENDA
+
+   La página agendar.html pedía fecha y hora a mano y mandaba una
+   solicitud. No sabía nada de la agenda: el paciente podía escoger un
+   domingo, o una hora en la que ya hay alguien en el sillón.
+
+   Esto le abre a la página el MISMO cerebro que ya usa Isabella por
+   WhatsApp: sugerir, sigueLibre y apartar, que leen las reglas, los
+   bloqueos y las citas de la base. Una sola agenda, no dos.
+
+   Acciones (GET con ?accion=, o POST con {accion}):
+     tipos     · para qué se puede agendar, cuánto dura y cuánto cuesta
+     horarios  · los horarios que de verdad se pueden dar
+     quien     · si ese teléfono ya es paciente (decide el anticipo)
+     apartar   · aparta la cita y dice si hay que pagar
+
+   Variables en Netlify: SB_URL, SB_KEY y, para las ligas de pago,
+   CLIP_API_KEY.
+   ═══════════════════════════════════════════════════════════════════ */
+
+import * as agenda from "./lib/agenda.mjs";
+
+export const config = { path: "/api/agendar" };
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json", ...CORS },
+  });
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Un valor de config_v2 con su respaldo. */
+async function config_(clave, siNoEsta) {
+  try {
+    const r = await agenda.sbGet("config_v2", `key=eq.${encodeURIComponent(clave)}&select=value`);
+    const v = r[0]?.value;
+    return v === undefined || v === null || v === "" ? siNoEsta : v;
+  } catch {
+    return siNoEsta;
+  }
+}
+
+/* ── para qué se puede agendar ────────────────────────────────────
+   Los tipos viven en agenda_tipos_v2 (nombre y duración). El precio
+   vive en config_v2, para que se pueda mover sin tocar código. */
+const TIPOS_DE_RESPALDO = [
+  { clave: "valoracion", nombre: "Consulta y valoración", nombre_en: "Check-up and consultation", duracion_min: 45, precio_key: "precio_consulta", precio_def: 300 },
+  { clave: "primera", nombre: "Paquete de primera visita", nombre_en: "First visit package", duracion_min: 60, precio_key: "precio_primera", precio_def: 950 },
+  { clave: "virtual", nombre: "Consulta virtual (15 min)", nombre_en: "Virtual consultation (15 min)", duracion_min: 15, precio_key: "precio_virtual", precio_def: 200 },
+];
+
+async function tiposDeCita() {
+  let dela = [];
+  try {
+    dela = await agenda.sbGet("agenda_tipos_v2", "activo=is.true&order=orden&select=*");
+  } catch {
+    /* sin tabla se usan los de respaldo */
+  }
+  const pct = Number(await config_("anticipo_pct", 50)) || 50;
+
+  if (dela.length) {
+    const out = [];
+    for (const t of dela) {
+      const precio = r2(
+        await config_(`precio_tipo_${String(t.nombre || "").toLowerCase().replace(/\s+/g, "_")}`, 0)
+      );
+      out.push({
+        clave: String(t.id),
+        nombre: t.nombre,
+        nombre_en: t.nombre_en || t.nombre,
+        duracion_min: Number(t.duracion_min) || 60,
+        franja: t.franja || null,
+        precio,
+        anticipo: r2((precio * pct) / 100),
+      });
+    }
+    return out;
+  }
+
+  const out = [];
+  for (const t of TIPOS_DE_RESPALDO) {
+    const precio = r2(await config_(t.precio_key, t.precio_def));
+    out.push({
+      clave: t.clave,
+      nombre: t.nombre,
+      nombre_en: t.nombre_en,
+      duracion_min: t.duracion_min,
+      franja: null,
+      precio,
+      anticipo: r2((precio * pct) / 100),
+    });
+  }
+  return out;
+}
+
+/* ── ¿ya es paciente? ─────────────────────────────────────────────
+   De esto depende el anticipo: los conocidos no pagan, los de primera
+   vez y los que mueven su cita sí. No se adivina: se busca. */
+async function quienEs(telefono) {
+  const diez = agenda.diezDigitos(telefono);
+  if (!diez || diez.length < 10) return { conocido: false };
+  try {
+    const l = await agenda.sbGet(
+      "pacientes_v2",
+      `telefono=ilike.*${diez}*&select=id,nombre,apellidos,idioma,ultima_visita&limit=2`
+    );
+    if (!l.length) return { conocido: false };
+    const p = l[0];
+    return {
+      conocido: true,
+      paciente_id: p.id,
+      nombre: agenda.nombreDe(p),
+      idioma: p.idioma || null,
+      ultima_visita: p.ultima_visita || null,
+    };
+  } catch (e) {
+    console.error("No pude revisar si ya es paciente:", e.message);
+    return { conocido: false, incierto: true };
+  }
+}
+
+/* ── la liga de pago ──────────────────────────────────────────────
+   OJO: Clip no publica su API abiertamente, así que el contrato de
+   abajo NO está verificado contra la cuenta de la doctora. Mientras
+   no esté comprobado, esta función se queda del lado seguro: si no
+   hay CLIP_API_KEY, o si algo falla, NO inventa una liga — devuelve
+   null y la cita se aparta igual, avisando que la doctora manda la
+   liga por WhatsApp. Más vale eso que mandar al paciente a una liga
+   que no cobra. */
+async function ligaDeClip({ monto, concepto, nombre, telefono }) {
+  const key = process.env.CLIP_API_KEY;
+  if (!key) return null;
+  try {
+    const r = await fetch("https://api.payclip.com/v2/checkout", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        amount: r2(monto),
+        currency: "MXN",
+        purchase_description: String(concepto || "Anticipo de cita").slice(0, 120),
+        customer_info: {
+          name: String(nombre || "").slice(0, 80),
+          phone: String(telefono || "").slice(0, 20),
+        },
+      }),
+    });
+    if (!r.ok) {
+      console.error("Clip contestó", r.status, (await r.text()).slice(0, 300));
+      return null;
+    }
+    const d = await r.json();
+    return d?.payment_request_url || d?.url || d?.checkout_url || null;
+  } catch (e) {
+    console.error("No pude pedirle la liga a Clip:", e.message);
+    return null;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════ */
+
+export default async (req) => {
+  if (req.method === "OPTIONS") return new Response("", { status: 204, headers: CORS });
+  if (!agenda.hayAgenda())
+    return json({ error: "La agenda no está conectada." }, 503);
+
+  const url = new URL(req.url);
+  let a = Object.fromEntries(url.searchParams);
+  if (req.method === "POST") {
+    try {
+      a = { ...a, ...(await req.json()) };
+    } catch {
+      return json({ error: "No entendí lo que mandaste." }, 400);
+    }
+  }
+  const accion = String(a.accion || "").trim();
+
+  try {
+    /* ── qué se puede agendar ── */
+    if (accion === "tipos") return json({ tipos: await tiposDeCita() });
+
+    /* ── si ya es paciente ── */
+    if (accion === "quien") return json(await quienEs(a.telefono));
+
+    /* ── los horarios que de verdad hay ── */
+    if (accion === "horarios") {
+      const tipos = await tiposDeCita();
+      const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
+      const opciones = await agenda.sugerir({
+        duracion: Number(a.duracion) || t?.duracion_min || null,
+        franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
+      });
+      return json({
+        opciones,
+        /* Si no hay nada, no es error: es que no hay lugar en la ventana. */
+        nota: opciones.length ? null : "sin_lugar",
+      });
+    }
+
+    /* ── apartar ── */
+    if (accion === "apartar") {
+      const nombre = String(a.nombre || "").trim();
+      const telefono = String(a.telefono || "").trim();
+      if (!nombre || !telefono)
+        return json({ error: "Faltan el nombre y el teléfono." }, 400);
+      if (!a.fecha || !a.hora)
+        return json({ error: "Falta escoger el horario." }, 400);
+
+      const tipos = await tiposDeCita();
+      const t = tipos.find((x) => x.clave === String(a.tipo)) || tipos[0] || null;
+      const duracion = Number(a.duracion) || t?.duracion_min || 60;
+
+      const yo = await quienEs(telefono);
+
+      let r;
+      try {
+        r = await agenda.apartar({
+          fecha: a.fecha,
+          hora: a.hora,
+          duracion,
+          nombre,
+          telefono,
+          pacienteId: yo.paciente_id || null,
+          tratamiento: t?.nombre || a.motivo || "Por definir",
+          conocido: yo.conocido,
+        });
+      } catch (e) {
+        if (e.ocupado)
+          return json(
+            { error: "ocupado", mensaje: "Ese horario se acaba de ocupar. Escoge otro." },
+            409
+          );
+        throw e;
+      }
+
+      const cita = Array.isArray(r.cita) ? r.cita[0] : r.cita;
+      const anticipo = r.pagaAnticipo ? r2(t?.anticipo) : 0;
+
+      /* Lo que la doctora pidió: motivo, si le duele y cuánto lleva sin
+         ir al dentista. Si no lo contestaron, no pasa nada. */
+      const extra = {};
+      if (a.motivo) extra.notas = String(a.motivo).slice(0, 400);
+      if (a.email) extra.email = String(a.email).slice(0, 120);
+
+      let liga = null;
+      if (r.pagaAnticipo && anticipo > 0) {
+        liga = await ligaDeClip({
+          monto: anticipo,
+          concepto: `Anticipo · ${t?.nombre || "cita"}`,
+          nombre,
+          telefono,
+        });
+      }
+
+      /* La cita se aparta con su anticipo apuntado. Si hubo liga, se
+         guarda; si no, queda pendiente y la doctora la manda. */
+      if (cita?.id) {
+        const d = { ...extra };
+        if (r.pagaAnticipo) {
+          d.pago_requerido = true;
+          d.pago_monto = anticipo;
+          d.pago_estado = liga ? "pendiente" : "por_enviar";
+          if (liga) d.pago_liga = liga;
+          d.estado = "apartada";
+          /* se guarda el lugar un rato mientras paga */
+          const min = Number(await config_("minutos_apartado", 45)) || 45;
+          d.apartada_hasta = new Date(Date.now() + min * 60000).toISOString();
+        }
+        if (Object.keys(d).length)
+          await agenda.sbPatch("citas_v2", `id=eq.${cita.id}`, d).catch((e) =>
+            console.error("No pude completar la cita:", e.message)
+          );
+      }
+
+      return json({
+        hecho: true,
+        cita_id: cita?.id || null,
+        cuando: `${agenda.fechaEnPalabras(a.fecha)} a las ${agenda.horaEnPalabras(a.hora)}`,
+        fecha: a.fecha,
+        hora: a.hora,
+        conocido: yo.conocido,
+        paga_anticipo: Boolean(r.pagaAnticipo && anticipo > 0),
+        anticipo,
+        liga_pago: liga,
+        /* true cuando hay que pagar pero todavía no hay liga: la
+           doctora la manda por WhatsApp */
+        liga_pendiente: Boolean(r.pagaAnticipo && anticipo > 0 && !liga),
+        aprobar: r.aprobar,
+      });
+    }
+
+    return json({ error: "No sé qué me estás pidiendo." }, 400);
+  } catch (e) {
+    console.error("Autoagenda falló:", e);
+    return json({ error: "No se pudo. Inténtalo otra vez en un momento." }, 500);
+  }
+};
