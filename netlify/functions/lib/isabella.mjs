@@ -162,16 +162,31 @@ async function ejecutar(nombre, args, chat, avisos) {
     }
 
     if (nombre === "horarios_disponibles") {
-      const opciones = await agenda.sugerir({
+      /* La misma fuente que la autoagenda de la página: porDia reparte
+         mañana y tarde y va variando la hora de un día a otro.
+
+         Antes esto llamaba a sugerir(), que da UNA opción por día y
+         siempre la mejor puntuada —y la mejor puntuada es siempre la
+         más temprana—. Resultado: Isabella ofrecía 10:00, 10:00 y
+         10:00 tres días seguidos, y a quien solo puede después de las
+         4 le parecía que nunca hay espacio. La página ya estaba
+         arreglada; esto se había quedado atrás. */
+      const dias = await agenda.porDia({
         duracion: Number(args.duracion_min) || 60,
         franja: args.franja || "cualquiera",
+        porDia: 2,
+        maxDias: 5,
       });
+      const opciones = dias.flatMap((d) => d.horas);
       if (!opciones.length) {
         return "No hay horarios libres en las próximas dos semanas. Registra un aviso para que la doctora le acomode algo.";
       }
       return JSON.stringify({
         opciones,
-        nota: "Ofrécele estos horarios con las mismas palabras. No inventes otros.",
+        nota:
+          "Ofrécele estos horarios con las mismas palabras, y NO inventes otros. " +
+          "No se los eches todos encima: menciona dos o tres, y si le pide " +
+          "mañana o tarde, escoge de esta misma lista los que le queden.",
       });
     }
 
