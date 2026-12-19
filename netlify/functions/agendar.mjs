@@ -137,6 +137,9 @@ async function tiposDeCita(en = false) {
         nombre: nom,
         nombre_en: t.nombre_en || nom,
         descripcion: (en ? t.descripcion_en : t.descripcion) || t.descripcion || "",
+        /* Una etiqueta corta para la tarjeta, tipo "Promoción · tiempo
+           limitado". Se pone y se quita desde la base, sin tocar código. */
+        etiqueta: (en ? t.etiqueta_en : t.etiqueta) || t.etiqueta || "",
         duracion_min: Number(t.duracion_min) || 60,
         franja: t.franja || null,
         precio: precioIdioma,
