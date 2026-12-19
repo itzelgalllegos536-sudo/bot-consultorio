@@ -78,11 +78,16 @@ async function tiposDeCita() {
        precios_tipos · cuánto cuesta cada uno, en JSON por nombre. */
     const publicos = String(await config_("tipos_publicos", "") || "")
       .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-    let precios = {};
+    let precios = {}, ligas = {};
     try {
       precios = JSON.parse(await config_("precios_tipos", "{}") || "{}");
     } catch {
       /* si el JSON viene mal, mejor sin precios que con precios locos */
+    }
+    try {
+      ligas = JSON.parse(await config_("ligas_pago", "{}") || "{}");
+    } catch {
+      /* lo mismo con las ligas: sin liga se apunta y la manda ella */
     }
     const porDefecto = (n) =>
       /valoraci|consulta|revisi|limpieza/i.test(String(n || ""));
@@ -95,6 +100,13 @@ async function tiposDeCita() {
         : porDefecto(nom);
       if (!sale) continue;
       const precio = r2(precios[nom] ?? 0);
+      /* Si ese tipo tiene su liga de Clip hecha a mano, el monto sale
+         de la liga, NO de multiplicar el precio por un porcentaje: la
+         liga cobra una cantidad fija, y si no coinciden la página
+         diría un número y Clip cobraría otro. */
+      const l = ligas[nom];
+      const liga = typeof l === "string" ? l : l?.url || null;
+      const montoLiga = typeof l === "object" && l ? r2(l.monto) : 0;
       out.push({
         clave: String(t.id),
         nombre: nom,
@@ -102,7 +114,8 @@ async function tiposDeCita() {
         duracion_min: Number(t.duracion_min) || 60,
         franja: t.franja || null,
         precio,
-        anticipo: r2((precio * pct) / 100),
+        anticipo: liga && montoLiga ? montoLiga : r2((precio * pct) / 100),
+        liga: liga || null,
       });
     }
     return out;
@@ -275,8 +288,9 @@ export default async (req) => {
       if (a.motivo) extra.notas = String(a.motivo).slice(0, 400);
       if (a.email) extra.email = String(a.email).slice(0, 120);
 
-      let liga = null;
-      if (r.pagaAnticipo && anticipo > 0) {
+      /* primero la liga fija que ella hizo a mano; la API solo si no hay */
+      let liga = r.pagaAnticipo && anticipo > 0 ? t?.liga || null : null;
+      if (r.pagaAnticipo && anticipo > 0 && !liga) {
         liga = await ligaDeClip({
           monto: anticipo,
           concepto: `Anticipo · ${t?.nombre || "cita"}`,
