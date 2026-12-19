@@ -189,8 +189,22 @@ async function quienEs(telefono) {
    Si no hay CLIP_API_KEY, o si algo falla, NO inventa una liga:
    devuelve null, la cita se aparta igual y la doctora manda la liga
    a mano. Más vale eso que mandar a alguien a una liga que no cobra. */
+/* Clip entrega dos valores: clave API y clave secreta. La cabecera
+   Basic es las dos juntas, separadas por dos puntos y codificadas en
+   base64. Se arma aquí para que ella no tenga que codificar nada a
+   mano: pega las dos tal como se las dio Clip.
+   Si solo hay una variable, se usa tal cual (por si alguien pega el
+   token ya armado). */
+function claveDeClip() {
+  const api = process.env.CLIP_API_KEY;
+  const sec = process.env.CLIP_SECRET_KEY;
+  if (!api) return null;
+  if (!sec) return api.trim();
+  return Buffer.from(`${api.trim()}:${sec.trim()}`).toString("base64");
+}
+
 async function ligaDeClip({ monto, moneda, concepto, citaId }) {
-  const key = process.env.CLIP_API_KEY;
+  const key = claveDeClip();
   if (!key) return null;
   const vuelve = process.env.URL_AGENDAR
     || "https://consultorio-ig.netlify.app/agendar.html";
