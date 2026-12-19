@@ -126,7 +126,9 @@ async function tiposDeCita(en = false) {
         duracion_min: Number(t.duracion_min) || 60,
         franja: t.franja || null,
         precio,
-        anticipo: liga && montoLiga ? montoLiga : r2((precio * pct) / 100),
+        /* El anticipo se redondea a pesos enteros: la mitad de 599 da
+           299.5, y cobrarle medio peso a alguien se ve a chambón. */
+        anticipo: liga && montoLiga ? montoLiga : Math.round((precio * pct) / 100),
         moneda: liga && montoLiga ? moneda : "MXN",
         liga: liga || null,
       });
