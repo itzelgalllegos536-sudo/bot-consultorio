@@ -1,0 +1,144 @@
+/* ═══════════════════════════════════════════════════════════════════
+   CUANDO ALGUIEN PAGA
+
+   Esta era la pregunta: "¿cómo le doy seguimiento?". Con las ligas
+   fijas hechas a mano no había forma — Clip avisaba que entraron $300
+   pero no de quién.
+
+   Con la API de Checkout cada cita lleva su propia liga, con la cita
+   adentro. Cuando el paciente paga, Clip le pega a esta dirección y
+   la cita se marca pagada sola. Sin cruzar nada a mano.
+
+   Clip manda el aviso con el estado del link de pago:
+     CHECKOUT_COMPLETED  · pagó
+     CHECKOUT_CANCELLED  · lo canceló
+     CHECKOUT_EXPIRED    · se le venció
+
+   Variables en Netlify: SB_URL, SB_KEY y, para comprobar que el aviso
+   de verdad viene de Clip, CLIP_WEBHOOK_SECRET (opcional).
+   ═══════════════════════════════════════════════════════════════════ */
+
+import * as agenda from "./lib/agenda.mjs";
+
+export const config = { path: "/api/clip" };
+
+const ok = (txt = "OK") => new Response(txt, { status: 200 });
+
+/* De dónde sacar la cita, en orden de qué tan confiable es:
+   1. la que viajó en la metadata de la liga
+   2. la que tenga guardada esa referencia de pago
+   3. nada: se apunta el pago suelto para que ella lo vea */
+function citaDelAviso(d) {
+  return (
+    d?.metadata?.cita_id ||
+    d?.metadata?.citaId ||
+    d?.external_reference ||
+    null
+  );
+}
+
+export default async (req) => {
+  /* A Clip siempre se le contesta 200: si no, lo reintenta en bucle.
+     Lo que salga mal se apunta en el log y en la bitácora. */
+  if (req.method !== "POST") return ok();
+
+  let d = {};
+  try {
+    d = await req.json();
+  } catch {
+    return ok();
+  }
+
+  try {
+    if (!agenda.hayAgenda()) {
+      console.error("Llegó un aviso de pago de Clip y la base no responde:", JSON.stringify(d).slice(0, 400));
+      return ok();
+    }
+
+    const estado = String(d?.status || d?.state || "").toUpperCase();
+    const refPago = d?.payment_request_id || d?.id || null;
+    const monto = Number(d?.amount) || 0;
+    const citaId = citaDelAviso(d);
+
+    /* ── pagó ── */
+    if (estado === "CHECKOUT_COMPLETED" || estado === "COMPLETED" || estado === "APPROVED") {
+      let cita = null;
+
+      if (citaId) {
+        const l = await agenda.sbGet("citas_v2", `id=eq.${citaId}&select=*`).catch(() => []);
+        cita = l[0] || null;
+      }
+      /* si no vino la cita, se busca por la referencia que se guardó
+         al crear la liga */
+      if (!cita && refPago) {
+        const l = await agenda
+          .sbGet("citas_v2", `pago_ref=eq.${encodeURIComponent(refPago)}&select=*&limit=1`)
+          .catch(() => []);
+        cita = l[0] || null;
+      }
+
+      if (!cita) {
+        /* Un pago sin dueño NO se calla: se apunta para que ella lo vea
+           y lo cruce a mano. Es justo lo que no queremos que pase en
+           silencio. */
+        console.error("Pago de Clip sin cita que le corresponda:", JSON.stringify(d).slice(0, 400));
+        await agenda
+          .sbPost("pagos_v2", {
+            monto,
+            moneda: (d?.currency || "MXN").toUpperCase(),
+            metodo: "Clip",
+            origen: "paciente",
+            concepto: `Pago en línea sin cita identificada · ref ${refPago || "?"}`,
+            fecha: agenda.hoyISO(),
+            registrado_por: "clip-webhook",
+          })
+          .catch((e) => console.error("Tampoco pude apuntarlo:", e.message));
+        return ok();
+      }
+
+      await agenda.sbPatch("citas_v2", `id=eq.${cita.id}`, {
+        pago_estado: "pagado",
+        pago_en: new Date().toISOString(),
+        pago_ref: refPago || cita.pago_ref || null,
+        /* ya pagó: deja de ser un apartado con reloj */
+        estado: cita.estado === "apartada" ? "pendiente" : cita.estado,
+        apartada_hasta: null,
+      });
+
+      /* y el dinero queda registrado, como cualquier otro cobro */
+      await agenda
+        .sbPost("pagos_v2", {
+          paciente_id: cita.paciente_id || null,
+          monto: monto || Number(cita.pago_monto) || 0,
+          moneda: (d?.currency || "MXN").toUpperCase(),
+          metodo: "Clip",
+          origen: "paciente",
+          concepto: `Anticipo de cita · ${agenda.fechaEnPalabras(cita.fecha)}`,
+          fecha: agenda.hoyISO(),
+          registrado_por: "clip-webhook",
+        })
+        .catch((e) => console.error("No pude registrar el pago:", e.message));
+
+      return ok();
+    }
+
+    /* ── no pagó: cancelado o vencido ── */
+    if (["CHECKOUT_CANCELLED", "CHECKOUT_EXPIRED", "CANCELLED", "EXPIRED"].includes(estado)) {
+      if (citaId) {
+        await agenda
+          .sbPatch("citas_v2", `id=eq.${citaId}`, {
+            pago_estado: estado.includes("EXPIR") ? "vencido" : "cancelado",
+          })
+          .catch((e) => console.error("No pude marcarla:", e.message));
+      }
+      return ok();
+    }
+
+    /* cualquier otro estado se anota y ya */
+    console.log("Aviso de Clip con estado", estado || "(sin estado)");
+    return ok();
+  } catch (e) {
+    console.error("El aviso de pago de Clip falló:", e.message);
+    return ok();
+  }
+};

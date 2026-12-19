@@ -177,31 +177,45 @@ async function quienEs(telefono) {
 }
 
 /* ── la liga de pago ──────────────────────────────────────────────
-   OJO: Clip no publica su API abiertamente, así que el contrato de
-   abajo NO está verificado contra la cuenta de la doctora. Mientras
-   no esté comprobado, esta función se queda del lado seguro: si no
-   hay CLIP_API_KEY, o si algo falla, NO inventa una liga — devuelve
-   null y la cita se aparta igual, avisando que la doctora manda la
-   liga por WhatsApp. Más vale eso que mandar al paciente a una liga
-   que no cobra. */
-async function ligaDeClip({ monto, concepto, nombre, telefono }) {
+   Según la documentación de Clip (API de Checkout Redireccionado v2):
+     POST https://api.payclip.com/v2/checkout
+     Authorization: Basic <token>      ← Basic, no Bearer
+     amount, currency, purchase_description
+     redirection_url { success, error, default }
+     webhook_url  ← aquí avisa cuando pagan
+   La respuesta trae payment_request_id y la liga para mandar al
+   paciente.
+
+   Si no hay CLIP_API_KEY, o si algo falla, NO inventa una liga:
+   devuelve null, la cita se aparta igual y la doctora manda la liga
+   a mano. Más vale eso que mandar a alguien a una liga que no cobra. */
+async function ligaDeClip({ monto, moneda, concepto, citaId }) {
   const key = process.env.CLIP_API_KEY;
   if (!key) return null;
+  const vuelve = process.env.URL_AGENDAR
+    || "https://consultorio-ig.netlify.app/agendar.html";
+  const avisa = process.env.URL_WEBHOOK_CLIP
+    || "https://bot-consultorio-itzel.netlify.app/api/clip";
   try {
     const r = await fetch("https://api.payclip.com/v2/checkout", {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${key}`,
+        Authorization: `Basic ${key}`,
         "Content-Type": "application/json",
+        Accept: "application/vnd.com.payclip.v2+json",
       },
       body: JSON.stringify({
         amount: r2(monto),
-        currency: "MXN",
-        purchase_description: String(concepto || "Anticipo de cita").slice(0, 120),
-        customer_info: {
-          name: String(nombre || "").slice(0, 80),
-          phone: String(telefono || "").slice(0, 20),
+        currency: (moneda || "MXN").toUpperCase(),
+        purchase_description: String(concepto || "Anticipo de cita").slice(0, 250),
+        /* la cita viaja aquí para reconocerla cuando avisen del pago */
+        metadata: citaId ? { cita_id: String(citaId) } : undefined,
+        redirection_url: {
+          success: `${vuelve}?pago=ok`,
+          error: `${vuelve}?pago=no`,
+          default: `${vuelve}?pago=no`,
         },
+        webhook_url: avisa,
       }),
     });
     if (!r.ok) {
@@ -209,7 +223,8 @@ async function ligaDeClip({ monto, concepto, nombre, telefono }) {
       return null;
     }
     const d = await r.json();
-    return d?.payment_request_url || d?.url || d?.checkout_url || null;
+    const url = d?.payment_request_url || d?.url || d?.checkout_url || null;
+    return url ? { url, id: d?.payment_request_id || null } : null;
   } catch (e) {
     console.error("No pude pedirle la liga a Clip:", e.message);
     return null;
@@ -302,15 +317,20 @@ export default async (req) => {
       if (a.motivo) extra.notas = String(a.motivo).slice(0, 400);
       if (a.email) extra.email = String(a.email).slice(0, 120);
 
-      /* primero la liga fija que ella hizo a mano; la API solo si no hay */
+      /* primero la liga fija que ella hizo a mano; la API solo si no hay.
+         La de la API es mejor cuando existe: trae la cita adentro, así
+         que cuando Clip avise del pago se sabe de quién fue. */
       let liga = r.pagaAnticipo && anticipo > 0 ? t?.liga || null : null;
+      let pagoRef = null;
       if (r.pagaAnticipo && anticipo > 0 && !liga) {
-        liga = await ligaDeClip({
+        const hecha = await ligaDeClip({
           monto: anticipo,
-          concepto: `Anticipo · ${t?.nombre || "cita"}`,
-          nombre,
-          telefono,
+          moneda: t?.moneda || "MXN",
+          concepto: `${t?.nombre || "Cita"} · ${nombre}`.slice(0, 250),
+          citaId: cita?.id,
         });
+        liga = hecha?.url || null;
+        pagoRef = hecha?.id || null;
       }
 
       /* La cita se aparta con su anticipo apuntado. Si hubo liga, se
@@ -322,6 +342,7 @@ export default async (req) => {
           d.pago_monto = anticipo;
           d.pago_estado = liga ? "pendiente" : "por_enviar";
           if (liga) d.pago_liga = liga;
+          if (pagoRef) d.pago_ref = pagoRef;
           d.estado = "apartada";
           /* se guarda el lugar un rato mientras paga */
           const min = Number(await config_("minutos_apartado", 45)) || 45;
