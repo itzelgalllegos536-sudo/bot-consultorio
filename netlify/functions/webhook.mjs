@@ -248,6 +248,29 @@ async function atenderMensaje(msg, nombre) {
   chat.sinLeer = !quien;
   if (quien) chat.esStaff = true;
 
+  /* ── esperar a que termine de escribir ──────────────────────────
+     La gente manda "hola!" y luego "me gustaría hacer una cita" con
+     dos segundos de diferencia. Cada mensaje es un aviso aparte de
+     Meta, así que sin esto Isabella contesta DOS veces, y las dos
+     presentándose: se ve descompuesto.
+
+     Se guarda el mensaje, se espera un momento y se vuelve a leer el
+     chat. Si mientras tanto llegó otro, esta llamada se calla y deja
+     que la última conteste por todos: así una sola respuesta cubre
+     los dos mensajes. */
+  const miMensaje = chat.ultimoMensajePaciente;
+  await guardarChat(chat);
+  await new Promise((r) => setTimeout(r, 6000));
+
+  const alDia = await leerChat(waId);
+  if (Number(alDia?.ultimoMensajePaciente || 0) > miMensaje) {
+    console.log("Llegó otro mensaje de", waId, "— contesta el último, no éste");
+    return;
+  }
+  /* Se sigue con el chat recién leído, que ya trae todos los mensajes
+     que entraron mientras esperábamos. */
+  Object.assign(chat, alDia);
+
   /* ── el consultorio ── */
   if (quien) {
     try {
