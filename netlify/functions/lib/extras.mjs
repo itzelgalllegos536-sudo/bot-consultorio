@@ -155,7 +155,7 @@ export const TOOLS_EXTRA = [
       properties: {
         nombre: { type: "string" },
         precio: { type: "number", description: "En pesos" },
-        precio_usd: { type: "number" },
+        precio_usd: { type: "number", description: "Solo si te lo dieron en dólares: se guarda convertido a pesos, porque el catálogo lleva pesos" },
         codigo_cdt: { type: "string" },
         categoria: { type: "string" },
         minutos: { type: "number", description: "Cuánto dura" },
@@ -433,14 +433,24 @@ export async function correExtra(nombre, a = {}, quien = null, ctx = {}) {
 
   if (nombre === "catalogo") {
     const busca = String(a.busca || "").trim();
-    let q = "activo=eq.true&select=id,nombre,codigo_cdt,categoria,precio,precio_usd,minutos,costo_lab&order=nombre.asc&limit=40";
+    let q = "activo=eq.true&select=id,nombre,codigo_cdt,categoria,precio,minutos,costo_lab&order=nombre.asc&limit=40";
     if (busca) {
       const e = encodeURIComponent(`%${busca}%`);
-      q = `activo=eq.true&or=(nombre.ilike.${e},codigo_cdt.ilike.${e},categoria.ilike.${e})&select=id,nombre,codigo_cdt,categoria,precio,precio_usd,minutos,costo_lab&order=nombre.asc&limit=40`;
+      q = `activo=eq.true&or=(nombre.ilike.${e},codigo_cdt.ilike.${e},categoria.ilike.${e})&select=id,nombre,codigo_cdt,categoria,precio,minutos,costo_lab&order=nombre.asc&limit=40`;
     }
     const l = await sbGet("catalogo_tratamientos", q);
     if (!l.length) return busca ? `No hay nada en el catálogo que se llame "${busca}".` : "El catálogo está vacío.";
-    return { tratamientos: l };
+    /* El precio en dólares no se guarda: sale del de pesos al tipo de
+       cambio, al dólar entero de arriba. Así Isabella nunca cotiza un
+       dólar viejo, ni uno que en realidad son pesos. */
+    const cambio = Number(await config("tipo_cambio", 18)) || 18;
+    return {
+      tipo_cambio: cambio,
+      tratamientos: l.map((x) => ({
+        ...x,
+        precio_usd: x.precio > 0 ? Math.ceil(Number(x.precio) / cambio) : null,
+      })),
+    };
   }
 
   if (nombre === "guardar_tratamiento") {
@@ -455,7 +465,13 @@ export async function correExtra(nombre, a = {}, quien = null, ctx = {}) {
 
     const d = {};
     if (a.precio != null) d.precio = r2(a.precio);
-    if (a.precio_usd != null) d.precio_usd = r2(a.precio_usd);
+    /* El catálogo lleva pesos y nada más. Si el precio viene en dólares
+       se convierte aquí: guardarlo en una columna aparte fue justo lo
+       que hizo que una limpieza de $800 se viera como US$800. */
+    if (d.precio == null && a.precio_usd != null) {
+      const cambio = Number(await config("tipo_cambio", 18)) || 18;
+      d.precio = r2(Number(a.precio_usd) * cambio);
+    }
     if (a.codigo_cdt) d.codigo_cdt = String(a.codigo_cdt).trim().toUpperCase();
     if (a.categoria) d.categoria = String(a.categoria).trim();
     if (a.minutos != null) d.minutos = Math.round(Number(a.minutos));
@@ -480,7 +496,7 @@ export async function correExtra(nombre, a = {}, quien = null, ctx = {}) {
       };
     }
 
-    if (d.precio == null && d.precio_usd == null)
+    if (d.precio == null)
       return "Para dar de alta uno nuevo necesito su precio.";
     const [hecho] = await sbPost("catalogo_tratamientos", {
       nombre: nom,

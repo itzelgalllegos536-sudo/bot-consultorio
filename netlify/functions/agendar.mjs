@@ -37,6 +37,16 @@ const json = (data, status = 200) =>
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
+/* El precio en dólares sale del de pesos al tipo de cambio, al dólar
+   entero de arriba. Entero porque si no hay que andar batallando con
+   centavos, y hacia arriba para que nunca quede por debajo de la
+   conversión. Al t.c. 18: $300 → 17, $200 → 12, $800 → 45. */
+const enDolares = (pesos, cambio) => {
+  const p = Number(pesos), c = Number(cambio);
+  if (!(p > 0) || !(c > 0)) return null;
+  return Math.ceil(p / c);
+};
+
 /** Un valor de config_v2 con su respaldo. */
 async function config_(clave, siNoEsta) {
   try {
@@ -65,6 +75,9 @@ async function tiposDeCita(en = false) {
     /* sin tabla se usan los de respaldo */
   }
   const pct = Number(await config_("anticipo_pct", 50)) || 50;
+  /* El mismo renglón de config_v2 que usan el portal, el reparto y los
+     gastos. Se mueve ahí y se mueve en todos lados a la vez. */
+  const cambio = Number(await config_("tipo_cambio", 18)) || 18;
 
   if (dela.length) {
     /* Dos cosas viven en config_v2, en un solo renglón cada una, para
@@ -96,8 +109,9 @@ async function tiposDeCita(en = false) {
        mentía — y el plan de tratamiento usa el catálogo, así que la
        autoagenda podía ofrecer un precio y el Plan A decir otro.
 
-       Ahora, si el tipo de cita trae catalogo_id, el precio en pesos,
-       el de dólares y la duración salen del catálogo. precios_tipos
+       Ahora, si el tipo de cita trae catalogo_id, el precio en pesos
+       y la duración salen del catálogo. El de dólares no se guarda en
+       ningún lado: sale de los pesos al tipo de cambio. precios_tipos
        se queda nada más de respaldo para los tipos que no estén
        ligados a nada. */
     const idsCat = [...new Set(dela.map((t) => t.catalogo_id).filter(Boolean))];
@@ -106,7 +120,7 @@ async function tiposDeCita(en = false) {
       try {
         const filas = await agenda.sbGet(
           "catalogo_tratamientos",
-          `id=in.(${idsCat.join(",")})&select=id,nombre,precio,precio_usd,minutos`
+          `id=in.(${idsCat.join(",")})&select=id,nombre,precio,minutos`
         );
         for (const f of filas) cat[f.id] = f;
       } catch (e) {
@@ -156,14 +170,11 @@ async function tiposDeCita(en = false) {
          página en inglés enseñaba "$150" — que son PESOS. Alguien en
          San Diego lee eso como 150 dólares y llega al consultorio con
          otra cuenta en la cabeza. Cada idioma, su moneda. */
-      /* El dólar NO se toma del catálogo todavía: ahí la columna
-         precio_usd trae el precio en PESOS copiado (una limpieza de
-         $800 aparece como precio_usd 800). Leerla haría que la página
-         en inglés cobrara US$800. Cuando esa columna tenga dólares de
-         verdad, se agrega aquí delCat.precio_usd adelante. */
-      const usd = t.precio_promo_usd != null ? r2(t.precio_promo_usd)
-                : t.precio_usd != null ? r2(t.precio_usd)
-                : null;
+      /* El dólar no es un precio aparte: es el de pesos al tipo de
+         cambio del día, igual que en el portal y en el reparto. Se
+         deja poner uno a mano por si alguna vez hace falta, pero si
+         no, sale solo y nunca se queda viejo. */
+      const usd = t.precio_usd != null ? r2(t.precio_usd) : enDolares(precio, cambio);
       const precioIdioma = en ? (usd ?? 0) : precio;
       const monedaIdioma = en ? "USD" : "MXN";
 
