@@ -418,6 +418,12 @@ async function candidatos({ duracion = null, doctora = "itzel", franja = "cualqu
     const empezado = delDia.length > 0 && faltan > 0;   // día que conviene llenar
     const suficiente = faltan <= 0;                     // ya llegó al mínimo: mejor otro día
     let puntosDia = empezado ? 40 : delDia.length === 0 ? 8 : 0;
+
+    /* El viernes es el día que ella prefiere no trabajar: se castiga
+       fuerte para que solo salga cuando de verdad no hay de otra —y
+       cuando sale, nada más por la mañana (abajo). */
+    const esViernes = diaSemana(fecha) === 5;
+    if (esViernes) puntosDia -= 45;
     if (suficiente) puntosDia -= 60;    // que no lo rescate nada, ni estar pegada
     puntosDia -= i * 3;                 // mejor pronto
 
@@ -425,6 +431,7 @@ async function candidatos({ duracion = null, doctora = "itzel", franja = "cualqu
       if (ultima != null && t > ultima) break;   // ya no se dan citas a esa hora
       const minutosDesdeHoy = i * 24 * 60 + t;
       if (minutosDesdeHoy < desdeMin) continue;                 // muy pegado
+      if (esViernes && t > corte) continue;        // viernes solo por la mañana
       if (franja === "manana" && t > corte) continue;
       if (franja === "tarde" && t <= corte) continue;
       if (chocaConBloqueo(bloqueos, fecha, t, t + duracion, doctora)) continue;
@@ -495,28 +502,52 @@ export async function porDia({ porDia = 2, maxDias = 8, ...args } = {}) {
     porFecha.set(o.fecha, d);
   }
 
-  const reparte = ({ manana, tarde }) => {
+  /* Qué horas se enseñan de cada día.
+
+     El puntaje premia lo temprano, así que tomar "los mejores" daba
+     10:00 y 13:30 TODOS los días: seis días seguidos con las mismas
+     dos horas se lee a máquina, y al que solo puede después de las 4
+     le parece que nunca hay espacio.
+
+     Así que cada mitad del día se recorre por hora y se avanza una
+     posición por cada día que pasa. El lunes sale la primera de la
+     mañana y la primera de la tarde; el martes las segundas, y así.
+     Dan la vuelta cuando se acaban. Las reglas no cambian —solo se
+     ofrecen huecos que ya pasaron todos los filtros—, lo que cambia
+     es cuál de ellos se enseña. */
+  const reparte = ({ manana, tarde }, vuelta) => {
+    const porHora = (l) => [...l].sort((x, y) => x.hora.localeCompare(y.hora));
+    const m = porHora(manana), t = porHora(tarde);
     const salen = [];
-    /* Primero uno de cada mitad del día, y lo que sobre del tope se
-       llena con los siguientes mejores, vengan de donde vengan. */
-    if (manana[0]) salen.push(manana[0]);
-    if (tarde[0] && salen.length < tope) salen.push(tarde[0]);
-    const resto = [...manana.slice(1), ...tarde.slice(1)]
-      .sort((x, y) => y.puntos - x.puntos);
-    for (const o of resto) {
-      if (salen.length >= tope) break;
-      salen.push(o);
+    const toma = (lista, desplazamiento) => {
+      if (!lista.length) return null;
+      const o = lista[((desplazamiento % lista.length) + lista.length) % lista.length];
+      return salen.includes(o) ? null : o;
+    };
+
+    /* Uno de cada mitad, recorridos por el número de día. La tarde
+       avanza al revés para que no vayan siempre en pareja: así un día
+       sale temprano-tarde y el siguiente tarde-temprano. */
+    const a1 = toma(m, vuelta);
+    if (a1) salen.push(a1);
+    const b1 = toma(t, -vuelta - 1);
+    if (b1 && salen.length < tope) salen.push(b1);
+
+    /* Si cabe más, se completa con lo que quede, también recorrido. */
+    const resto = [...m, ...t].filter((o) => !salen.includes(o));
+    for (let k = 0; k < resto.length && salen.length < tope; k++) {
+      salen.push(resto[(k + vuelta) % resto.length]);
     }
-    return salen;
+    return salen.slice(0, tope);
   };
 
   return [...porFecha.entries()]
     .sort(([a], [b]) => a.localeCompare(b))     // lo más próximo primero
     .slice(0, Math.max(1, Number(maxDias) || 8))
-    .map(([fecha, mitades]) => ({
+    .map(([fecha, mitades], n) => ({
       fecha,
       dia_txt: fechaEnPalabras(fecha),
-      horas: reparte(mitades)
+      horas: reparte(mitades, n)
         .sort((x, y) => x.hora.localeCompare(y.hora))
         .map(conPalabras),
     }));
