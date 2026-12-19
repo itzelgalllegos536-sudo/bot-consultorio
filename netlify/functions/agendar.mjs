@@ -90,6 +90,32 @@ async function tiposDeCita(en = false) {
     } catch {
       /* lo mismo con las ligas: sin liga se apunta y la manda ella */
     }
+    /* ── el catálogo manda ──────────────────────────────────────
+       Los precios estaban duplicados: el catálogo del portal por un
+       lado y precios_tipos por otro. En cuanto se movía uno, el otro
+       mentía — y el plan de tratamiento usa el catálogo, así que la
+       autoagenda podía ofrecer un precio y el Plan A decir otro.
+
+       Ahora, si el tipo de cita trae catalogo_id, el precio en pesos,
+       el de dólares y la duración salen del catálogo. precios_tipos
+       se queda nada más de respaldo para los tipos que no estén
+       ligados a nada. */
+    const idsCat = [...new Set(dela.map((t) => t.catalogo_id).filter(Boolean))];
+    const cat = {};
+    if (idsCat.length) {
+      try {
+        const filas = await agenda.sbGet(
+          "catalogo_tratamientos",
+          `id=in.(${idsCat.join(",")})&select=id,nombre,precio,precio_usd,minutos`
+        );
+        for (const f of filas) cat[f.id] = f;
+      } catch (e) {
+        /* si el catálogo no responde, se sigue con precios_tipos en
+           vez de dejar la página sin precios */
+        console.error("No pude leer el catálogo:", e.message);
+      }
+    }
+
     const porDefecto = (n) =>
       /valoraci|consulta|revisi|limpieza/i.test(String(n || ""));
 
@@ -100,7 +126,13 @@ async function tiposDeCita(en = false) {
         ? publicos.includes(nom.toLowerCase())
         : porDefecto(nom);
       if (!sale) continue;
-      const precio = r2(precios[nom] ?? 0);
+      const delCat = cat[t.catalogo_id] || null;
+      /* El catálogo trae el precio NORMAL. Una promoción es temporal
+         y no vive ahí: va en precio_promo del tipo de cita y gana
+         mientras esté puesta. Se borra ese campo y vuelve solo el
+         precio del catálogo, sin tocar nada más. */
+      const promo = t.precio_promo == null ? null : r2(t.precio_promo);
+      const precio = r2(promo ?? delCat?.precio ?? precios[nom] ?? 0);
       /* Si ese tipo tiene su liga de Clip hecha a mano, el monto sale
          de la liga, NO de multiplicar el precio por un porcentaje: la
          liga cobra una cantidad fija, y si no coinciden la página
@@ -124,7 +156,14 @@ async function tiposDeCita(en = false) {
          página en inglés enseñaba "$150" — que son PESOS. Alguien en
          San Diego lee eso como 150 dólares y llega al consultorio con
          otra cuenta en la cabeza. Cada idioma, su moneda. */
-      const usd = t.precio_usd == null ? null : r2(t.precio_usd);
+      /* El dólar NO se toma del catálogo todavía: ahí la columna
+         precio_usd trae el precio en PESOS copiado (una limpieza de
+         $800 aparece como precio_usd 800). Leerla haría que la página
+         en inglés cobrara US$800. Cuando esa columna tenga dólares de
+         verdad, se agrega aquí delCat.precio_usd adelante. */
+      const usd = t.precio_promo_usd != null ? r2(t.precio_promo_usd)
+                : t.precio_usd != null ? r2(t.precio_usd)
+                : null;
       const precioIdioma = en ? (usd ?? 0) : precio;
       const monedaIdioma = en ? "USD" : "MXN";
 
@@ -141,7 +180,10 @@ async function tiposDeCita(en = false) {
         /* Una etiqueta corta para la tarjeta, tipo "Promoción · tiempo
            limitado". Se pone y se quita desde la base, sin tocar código. */
         etiqueta: (en ? t.etiqueta_en : t.etiqueta) || t.etiqueta || "",
-        duracion_min: Number(t.duracion_min) || 60,
+        /* La duración también sale del catálogo si está ligada: así
+           el tiempo que aparta la autoagenda es el mismo que tiene el
+           tratamiento en el portal. */
+        duracion_min: Number(t.duracion_min) || Number(delCat?.minutos) || 60,
         franja: t.franja || null,
         precio: precioIdioma,
         /* Se redondea a unidades: la mitad de 599 da 299.5, y cobrarle
