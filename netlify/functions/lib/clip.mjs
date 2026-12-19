@@ -42,6 +42,8 @@ async function ligaDeClip({ monto, moneda, concepto, citaId }) {
     || "https://consultorio-ig.netlify.app/agendar.html";
   const avisa = process.env.URL_WEBHOOK_CLIP
     || "https://bot-consultorio-itzel.netlify.app/api/clip";
+  const mon = (moneda || "MXN").toUpperCase();
+  const esDolar = mon === "USD";
   try {
     const r = await fetch("https://api.payclip.com/v2/checkout", {
       method: "POST",
@@ -52,7 +54,25 @@ async function ligaDeClip({ monto, moneda, concepto, citaId }) {
       },
       body: JSON.stringify({
         amount: r2(monto),
-        currency: (moneda || "MXN").toUpperCase(),
+        currency: mon,
+        /* ── sin efectivo, a propósito ──────────────────────────
+           Si se incluye "cash", Clip ofrece pagar en OXXO: le da al
+           paciente una referencia y se va. El horario queda apartado
+           sin dinero, el webhook no llega hasta que de verdad pague
+           —si es que paga—, y mientras tanto ese lugar no se le
+           puede dar a nadie más. Para apartar una cita el pago tiene
+           que ser inmediato, así que solo tarjeta.
+
+           En dólares además no hay de otra: Clip no permite efectivo
+           con USD, no acepta tarjetas mexicanas y pide marcar la
+           liga como internacional. Sin esto, al paciente de San
+           Diego le fallaría el cobro. */
+        custom_payment_options: {
+          payment_method_types: ["debit", "credit"],
+          ...(esDolar
+            ? { international_enabled: true, payment_method_brands: ["visa", "mastercard"] }
+            : {}),
+        },
         purchase_description: String(concepto || "Anticipo de cita").slice(0, 250),
         /* la cita viaja aquí para reconocerla cuando avisen del pago */
         metadata: citaId ? { cita_id: String(citaId) } : undefined,
