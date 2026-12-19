@@ -16,6 +16,7 @@
 import * as agenda from "./agenda.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
+import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -287,7 +288,7 @@ async function delCatalogo(texto) {
    LAS HERRAMIENTAS
    ═══════════════════════════════════════════════════════════════════ */
 
-export const TOOLS_DOCTORA = [
+const TOOLS_BASE = [
   /* ── la agenda ── */
   {
     name: "quien_viene",
@@ -1280,6 +1281,12 @@ async function corre(nombre, a, quien, ctx) {
       return { hecho: true, a: nombreDe(pac), que: a.que };
     }
 
+    /* las del CRM, catálogo, gastos, ortodoncia y conjunto viven aparte */
+    /* se le presta unPaciente, que ya sabe desempatar nombres
+       parecidos, para no tener dos búsquedas distintas */
+    const extra = await correExtra(nombre, a, quien, { unPaciente });
+    if (extra !== null) return extra;
+
     return "Esa herramienta no existe.";
   } catch (e) {
     console.error("Herramienta de doctora", nombre, "falló:", e.message);
@@ -1427,8 +1434,21 @@ ${reglas
 - **Nunca digas que un día está libre ni propongas horas tú.** Para eso está opciones_de_cita, que ya sabe el horario, lo agendado y la hora a la que cada cita todavía cabe.
 - Una cita tiene que caber completa antes de la hora de cierre. Pásale a opciones_de_cita cuánto dura ese tratamiento.
 
+# El CRM, el catálogo, los gastos y la ortodoncia
+- **a_quien_le_escribo** es la lista de a quién vale la pena buscar hoy y por qué. Ya trae filtrado a quien tiene cita, a quien descansa y a quien se le escribió hace poco: no la vuelvas a filtrar tú. Dale los que urgen primero, con el motivo en media frase, no la lista entera.
+- Después de escribirle a alguien del CRM, usa **ya_le_escribi** con lo que haya contestado. Si no, esa persona vuelve a salir mañana y la doctora la busca dos veces.
+- **no_molestar** es para cuando dice "a esa ya no le escribas". Con "meses" descansa un rato; con "baja" sale del CRM. El expediente no se toca en ninguno de los dos casos, y eso se le dice.
+- **plantillas** son los textos que ella ya tiene escritos. Si pide "el de la limpieza", búscalo ahí antes de inventar uno.
+- **catalogo** antes de cotizar: los precios salen de ahí, no de tu memoria. **guardar_tratamiento** corrige un precio o da uno de alta; si ya existe se actualiza, y se le dice qué precio tenía antes.
+- **registrar_gasto** es para renta, laboratorio, luz, publicidad y material. Lo que es insumo va en la herramienta de insumos.
+- **ortodoncia** te dice a quién le toca ajuste y quién lleva semanas sin venir. **cobrar_ajuste** registra el cobro del mes: ese pago cuelga del caso de ortodoncia, nunca del plan general.
+- **en_conjunto** es lo que lleva con otra doctora. El reparto exacto de cada cheque se ve en el portal; tú das el panorama.
+
 # Lo que trae corriendo ahorita en redes
 ${bloqueCampanas()}
 # Hoy
 Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}), y ahorita son las ${agenda.horaEnPalabras(agenda.hhmmDeAhora())}.`;
 }
+
+/* Las de siempre más las que viven en extras.mjs. */
+export const TOOLS_DOCTORA = [...TOOLS_BASE, ...TOOLS_EXTRA];
