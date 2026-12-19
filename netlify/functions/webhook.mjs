@@ -360,17 +360,23 @@ async function atenderMensaje(msg, nombre) {
        cuando Isabella NO SABE. Vale más que la doctora conteste diez
        minutos tarde a que Isabella invente un horario o un precio. */
     const paraLaDoctora = avisos.filter((x) =>
-      x.tipo === "hablar_con_doctora" || x.tipo === "urgente" || x.tipo === "no_se");
+      x.tipo === "hablar_con_doctora" || x.tipo === "urgente" ||
+      x.tipo === "no_se" || x.tipo === "hoy_mismo");
     if (paraLaDoctora.length) {
       chat.pausado = true;
       const urge = paraLaDoctora.some((x) => x.tipo === "urgente");
+      const paraHoy = paraLaDoctora.some((x) => x.tipo === "hoy_mismo");
       const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;
       const loQueDijo = String(texto || "").trim().slice(0, 200);
       await avisaADoctora(
-        `${urge ? "🚨 URGENTE" : "✋ Isabella no contestó"}\n${quienEscribe}\n\n` +
+        `${urge ? "🚨 URGENTE"
+            : paraHoy ? "⏱ Quiere cita HOY"
+            : "✋ Isabella no contestó"}\n${quienEscribe}\n\n` +
         `Dijo: "${loQueDijo}"\n\n` +
         paraLaDoctora.map((x) => `· ${x.detalle}`).join("\n") +
-        `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`
+        (paraHoy
+          ? `\n\nLe dije que ibas a confirmar. Contéstale tú.`
+          : `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`)
       );
     }
     if (respuesta) {
