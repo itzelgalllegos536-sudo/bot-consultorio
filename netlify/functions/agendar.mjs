@@ -119,17 +119,34 @@ async function tiposDeCita(en = false) {
       const montoLiga = r2(cual?.monto);
       const moneda = (cual?.moneda || "MXN").toUpperCase();
 
+      /* El precio va en la moneda del idioma, y ésta es la razón: la
+         página en inglés enseñaba "$150" — que son PESOS. Alguien en
+         San Diego lee eso como 150 dólares y llega al consultorio con
+         otra cuenta en la cabeza. Cada idioma, su moneda. */
+      const usd = t.precio_usd == null ? null : r2(t.precio_usd);
+      const precioIdioma = en ? (usd ?? 0) : precio;
+      const monedaIdioma = en ? "USD" : "MXN";
+
+      /* Cuánto se cobra por adelantado. Cada tipo puede traer el suyo:
+         las consultas se pagan completas y la limpieza a la mitad. Si
+         el tipo no dice nada, manda el general de Configuración. */
+      const pctTipo = t.anticipo_pct == null ? pct : Number(t.anticipo_pct);
+
       out.push({
         clave: String(t.id),
         nombre: nom,
         nombre_en: t.nombre_en || nom,
+        descripcion: (en ? t.descripcion_en : t.descripcion) || t.descripcion || "",
         duracion_min: Number(t.duracion_min) || 60,
         franja: t.franja || null,
-        precio,
-        /* El anticipo se redondea a pesos enteros: la mitad de 599 da
-           299.5, y cobrarle medio peso a alguien se ve a chambón. */
-        anticipo: liga && montoLiga ? montoLiga : Math.round((precio * pct) / 100),
-        moneda: liga && montoLiga ? moneda : "MXN",
+        precio: precioIdioma,
+        /* Se redondea a unidades: la mitad de 599 da 299.5, y cobrarle
+           medio peso a alguien se ve a chambón. */
+        anticipo: liga && montoLiga
+          ? montoLiga
+          : Math.round((precioIdioma * pctTipo) / 100),
+        anticipo_pct: pctTipo,
+        moneda: liga && montoLiga ? moneda : monedaIdioma,
         liga: liga || null,
       });
     }
@@ -276,6 +293,24 @@ export default async (req) => {
     /* ── si ya es paciente ── */
     if (accion === "quien") return json(await quienEs(a.telefono));
 
+    /* ── el mes, día por día, con unos cuantos horarios de cada uno ── */
+    if (accion === "calendario") {
+      const tipos = await tiposDeCita(a.en === true || a.en === "true");
+      const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
+      const dias = await agenda.porDia({
+        duracion: Number(a.duracion) || t?.duracion_min || null,
+        franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
+        /* Pocos por día a propósito: el paciente escoge de verdad, pero
+           no se le enseña la agenda completa ni se le deja armarla a su
+           gusto. */
+        porDia: Math.min(4, Math.max(1, Number(a.por_dia) || 2)),
+        /* Al menos cinco días en pantalla cuando los haya: con dos o
+           tres, quien no puede esos días se va sin agendar. */
+        maxDias: Math.min(14, Math.max(5, Number(a.max_dias) || 8)),
+      });
+      return json({ dias, nota: dias.length ? null : "sin_lugar" });
+    }
+
     /* ── los horarios que de verdad hay ── */
     if (accion === "horarios") {
       const tipos = await tiposDeCita(a.en === true || a.en === "true");
@@ -335,6 +370,14 @@ export default async (req) => {
       const extra = {};
       if (a.motivo) extra.notas = String(a.motivo).slice(0, 400);
       if (a.email) extra.email = String(a.email).slice(0, 120);
+      /* La aseguranza solo la pregunta la página en inglés: son los que
+         cruzan de San Diego con PPO. Se pega a las notas en vez de
+         inventar una columna, para que ella la vea al abrir la cita y
+         pueda checar cobertura ANTES de que el paciente se traslade. */
+      if (a.seguro) {
+        const segText = `Aseguranza: ${String(a.seguro).slice(0, 80)}`;
+        extra.notas = extra.notas ? `${extra.notas}\n${segText}` : segText;
+      }
 
       /* primero la liga fija que ella hizo a mano; la API solo si no hay.
          La de la API es mejor cuando existe: trae la cita adentro, así
@@ -382,6 +425,11 @@ export default async (req) => {
         conocido: yo.conocido,
         paga_anticipo: Boolean(r.pagaAnticipo && anticipo > 0),
         anticipo,
+        /* El total va junto con lo que se cobra, para que la pantalla
+           pueda decir "se aparta con $300 de $599" cuando es una parte,
+           en vez de enseñar un número suelto que el paciente puede
+           confundir con el costo completo de la cita. */
+        precio: t?.precio ?? null,
         moneda: t?.moneda || "MXN",
         liga_pago: liga,
         /* true cuando hay que pagar pero todavía no hay liga: la

@@ -226,9 +226,20 @@ const REGLAS_DEF = {
   pago_especialista: 1000,
 };
 
-let _cache = null;
+/* Las reglas se guardan en memoria para no pedirlas en cada llamada,
+   pero con fecha de caducidad. Antes se guardaban PARA SIEMPRE: la
+   doctora cambiaba su horario en el portal y el servidor seguía
+   ofreciendo el viejo hasta que el servidor se reiniciara por su
+   cuenta, que puede tardar horas. Un minuto es suficiente para no
+   pegarle de más a la base y que un cambio se vea casi luego. */
+let _cache = null, _cacheHasta = 0;
+const CACHE_MS = 60 * 1000;
+
+/** Olvida lo guardado, para que la próxima llamada lo vuelva a leer. */
+export function olvidaReglas() { _cache = null; _cacheHasta = 0; }
+
 export async function cargar() {
-  if (_cache) return _cache;
+  if (_cache && Date.now() < _cacheHasta) return _cache;
   let reglas = REGLAS_DEF, bloqueos = [], tipos = [];
   try {
     const r = await sbGet("agenda_reglas_v2", "id=eq.1");
@@ -239,6 +250,7 @@ export async function cargar() {
   try { tipos = await sbGet("agenda_tipos_v2", "activo=eq.true&order=orden.asc"); }
   catch (e) { /* los tipos son opcionales */ }
   _cache = { reglas, bloqueos, tipos };
+  _cacheHasta = Date.now() + CACHE_MS;
   return _cache;
 }
 
@@ -373,7 +385,10 @@ export async function marcarRecordatorio(id, cual) {
    · se prefiere pegar la cita con las que ya hay, para no dejar huecos
    · entre iguales, lo más pronto posible                              */
 
-export async function sugerir({ duracion = null, doctora = "itzel", franja = "cualquiera" } = {}) {
+/** Todos los huecos que cumplen las reglas, con su puntaje, sin recortar.
+ *  De aquí comen las dos vistas: las 3 sugerencias de siempre y la del
+ *  calendario del mes. */
+async function candidatos({ duracion = null, doctora = "itzel", franja = "cualquiera" } = {}) {
   const { reglas, bloqueos } = await cargar();
   duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
   const hoy = hoyISO();
@@ -436,19 +451,75 @@ export async function sugerir({ duracion = null, doctora = "itzel", franja = "cu
   }
 
   opciones.sort((a, b) => b.puntos - a.puntos || (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
+  return { opciones, reglas };
+}
 
-  // máximo una opción por día, para no darle tres horas del mismo día
+const conPalabras = (o) => ({
+  ...o,
+  cuando: `${fechaEnPalabras(o.fecha)} a las ${horaEnPalabras(o.hora)}`,
+});
+
+/** Las pocas opciones de siempre: una por día, las mejor puntuadas. */
+export async function sugerir(args = {}) {
+  const { opciones, reglas } = await candidatos(args);
   const vistos = new Set(), elegidas = [];
   for (const o of opciones) {
-    if (vistos.has(o.fecha)) continue;
+    if (vistos.has(o.fecha)) continue;          // no tres horas del mismo día
     vistos.add(o.fecha);
     elegidas.push(o);
     if (elegidas.length >= Number(reglas.max_opciones || 3)) break;
   }
-  return elegidas.map((o) => ({
-    ...o,
-    cuando: `${fechaEnPalabras(o.fecha)} a las ${horaEnPalabras(o.hora)}`,
-  }));
+  return elegidas.map(conPalabras);
+}
+
+/** El mes, día por día, pero NO todos los huecos: unos cuantos por día.
+ *
+ *  Enseñar la agenda entera tiene dos costos. Le dice a cualquiera que
+ *  entre qué tan vacía está la semana, y deja que la llenen como se les
+ *  ocurra, que es justo lo que ella no quiere. Así que de cada día salen
+ *  los mejores por puntaje —el mismo criterio que ya usan las
+ *  sugerencias— y los días salen en orden, lo más próximo primero. */
+export async function porDia({ porDia = 2, maxDias = 8, ...args } = {}) {
+  const { opciones, reglas } = await candidatos(args);
+  const tope = Math.max(1, Number(porDia) || 2);
+  const corte = min(reglas.corte_manana);
+
+  /* Se agrupa por día, y dentro de cada día se reparte entre mañana y
+     tarde. Si se toman nada más los mejor puntuados salen las dos horas
+     de la mañana, porque el puntaje favorece lo temprano; entonces
+     quien solo puede en la tarde cree que ese día no hay y se va. */
+  const porFecha = new Map();
+  for (const o of opciones) {                   // ya vienen por puntaje
+    const d = porFecha.get(o.fecha) || { manana: [], tarde: [] };
+    (min(o.hora) <= corte ? d.manana : d.tarde).push(o);
+    porFecha.set(o.fecha, d);
+  }
+
+  const reparte = ({ manana, tarde }) => {
+    const salen = [];
+    /* Primero uno de cada mitad del día, y lo que sobre del tope se
+       llena con los siguientes mejores, vengan de donde vengan. */
+    if (manana[0]) salen.push(manana[0]);
+    if (tarde[0] && salen.length < tope) salen.push(tarde[0]);
+    const resto = [...manana.slice(1), ...tarde.slice(1)]
+      .sort((x, y) => y.puntos - x.puntos);
+    for (const o of resto) {
+      if (salen.length >= tope) break;
+      salen.push(o);
+    }
+    return salen;
+  };
+
+  return [...porFecha.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))     // lo más próximo primero
+    .slice(0, Math.max(1, Number(maxDias) || 8))
+    .map(([fecha, mitades]) => ({
+      fecha,
+      dia_txt: fechaEnPalabras(fecha),
+      horas: reparte(mitades)
+        .sort((x, y) => x.hora.localeCompare(y.hora))
+        .map(conPalabras),
+    }));
 }
 
 /** ¿ese horario sigue libre? Se revisa otra vez al momento de apartar. */
