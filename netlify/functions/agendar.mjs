@@ -56,7 +56,7 @@ const TIPOS_DE_RESPALDO = [
   { clave: "virtual", nombre: "Consulta virtual (15 min)", nombre_en: "Virtual consultation (15 min)", duracion_min: 15, precio_key: "precio_virtual", precio_def: 200 },
 ];
 
-async function tiposDeCita() {
+async function tiposDeCita(en = false) {
   let dela = [];
   try {
     dela = await agenda.sbGet("agenda_tipos_v2", "activo=is.true&order=orden&select=*");
@@ -104,9 +104,21 @@ async function tiposDeCita() {
          de la liga, NO de multiplicar el precio por un porcentaje: la
          liga cobra una cantidad fija, y si no coinciden la página
          diría un número y Clip cobraría otro. */
+      /* Un tipo puede traer dos ligas: la de pesos y la de dólares,
+         porque la mitad de los pacientes cruzan de San Diego. Se
+         escoge por el idioma en el que está la página.
+         Aguanta las tres formas de escribirlo en la configuración:
+         una URL suelta, un objeto con url y monto, o uno con es y en. */
       const l = ligas[nom];
-      const liga = typeof l === "string" ? l : l?.url || null;
-      const montoLiga = typeof l === "object" && l ? r2(l.monto) : 0;
+      let cual = null;
+      if (typeof l === "string") cual = { url: l, monto: 0, moneda: "MXN" };
+      else if (l && (l.es || l.en)) cual = (en && l.en) || l.es || l.en;
+      else if (l) cual = l;
+
+      const liga = cual?.url || null;
+      const montoLiga = r2(cual?.monto);
+      const moneda = (cual?.moneda || "MXN").toUpperCase();
+
       out.push({
         clave: String(t.id),
         nombre: nom,
@@ -115,6 +127,7 @@ async function tiposDeCita() {
         franja: t.franja || null,
         precio,
         anticipo: liga && montoLiga ? montoLiga : r2((precio * pct) / 100),
+        moneda: liga && montoLiga ? moneda : "MXN",
         liga: liga || null,
       });
     }
@@ -223,14 +236,15 @@ export default async (req) => {
 
   try {
     /* ── qué se puede agendar ── */
-    if (accion === "tipos") return json({ tipos: await tiposDeCita() });
+    if (accion === "tipos")
+      return json({ tipos: await tiposDeCita(a.en === true || a.en === "true") });
 
     /* ── si ya es paciente ── */
     if (accion === "quien") return json(await quienEs(a.telefono));
 
     /* ── los horarios que de verdad hay ── */
     if (accion === "horarios") {
-      const tipos = await tiposDeCita();
+      const tipos = await tiposDeCita(a.en === true || a.en === "true");
       const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
       const opciones = await agenda.sugerir({
         duracion: Number(a.duracion) || t?.duracion_min || null,
@@ -252,7 +266,7 @@ export default async (req) => {
       if (!a.fecha || !a.hora)
         return json({ error: "Falta escoger el horario." }, 400);
 
-      const tipos = await tiposDeCita();
+      const tipos = await tiposDeCita(a.en === true || a.en === "true");
       const t = tipos.find((x) => x.clave === String(a.tipo)) || tipos[0] || null;
       const duracion = Number(a.duracion) || t?.duracion_min || 60;
 
@@ -328,6 +342,7 @@ export default async (req) => {
         conocido: yo.conocido,
         paga_anticipo: Boolean(r.pagaAnticipo && anticipo > 0),
         anticipo,
+        moneda: t?.moneda || "MXN",
         liga_pago: liga,
         /* true cuando hay que pagar pero todavía no hay liga: la
            doctora la manda por WhatsApp */
