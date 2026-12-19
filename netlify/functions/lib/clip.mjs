@@ -56,10 +56,14 @@ async function ligaDeClip({ monto, moneda, concepto, citaId }) {
         purchase_description: String(concepto || "Anticipo de cita").slice(0, 250),
         /* la cita viaja aquí para reconocerla cuando avisen del pago */
         metadata: citaId ? { cita_id: String(citaId) } : undefined,
+        /* El id de la cita viaja en el regreso para que la página no
+           tenga que creerle al "?pago=ok" de la URL —que cualquiera
+           puede teclear— y pueda preguntarle al servidor si de verdad
+           entró el dinero antes de decirle que está pagado. */
         redirection_url: {
-          success: `${vuelve}?pago=ok`,
-          error: `${vuelve}?pago=no`,
-          default: `${vuelve}?pago=no`,
+          success: `${vuelve}?pago=ok${citaId ? `&c=${encodeURIComponent(citaId)}` : ""}`,
+          error: `${vuelve}?pago=no${citaId ? `&c=${encodeURIComponent(citaId)}` : ""}`,
+          default: `${vuelve}?pago=no${citaId ? `&c=${encodeURIComponent(citaId)}` : ""}`,
         },
         webhook_url: avisa,
       }),

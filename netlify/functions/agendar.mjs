@@ -275,6 +275,45 @@ export default async (req) => {
     if (accion === "tipos")
       return json({ tipos: await tiposDeCita(a.en === true || a.en === "true") });
 
+    /* ── cómo va una cita ──────────────────────────────────────
+       Para cuando el paciente vuelve de Clip. La página NO le cree a
+       la URL: pregunta aquí si el dinero de verdad entró, porque
+       "?pago=ok" lo puede teclear cualquiera y decirle "ya quedó
+       pagado" a alguien que no pagó es peor que no decirle nada.
+
+       Devuelve lo mínimo para armar la pantalla. Nada del paciente
+       —ni teléfono, ni correo, ni el motivo de su visita— porque el
+       id de una cita acaba en el historial del navegador y en la
+       barra de direcciones. */
+    if (accion === "estado") {
+      const id = String(a.cita || a.c || "").trim();
+      if (!/^[0-9a-f-]{20,}$/i.test(id)) return json({ error: "Cita no válida." }, 400);
+      const filas = await agenda
+        .sbGet("citas_v2", `id=eq.${id}&select=id,fecha,hora,tipo_id,duracion_min,pago_estado,pago_monto,pago_moneda,pago_liga,pago_requerido`)
+        .catch(() => []);
+      const c = filas[0];
+      if (!c) return json({ error: "No encuentro esa cita." }, 404);
+      const en = a.en === true || a.en === "true";
+      const tipos = await tiposDeCita(en);
+      const t = tipos.find((x) => x.clave === String(c.tipo_id)) || null;
+      return json({
+        cita_id: c.id,
+        cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
+        fecha: c.fecha,
+        hora: c.hora,
+        tipo: t ? (en ? t.nombre_en || t.nombre : t.nombre) : null,
+        duracion_min: Number(c.duracion_min) || t?.duracion_min || null,
+        pagado: String(c.pago_estado || "") === "pagado",
+        paga_anticipo: Boolean(c.pago_requerido),
+        monto: c.pago_monto ?? null,
+        moneda: c.pago_moneda || "MXN",
+        /* Si volvió sin pagar, la misma liga sirve para reintentar.
+           Dejarlo sin botón lo obliga a volver a agendar y acabaría
+           con dos citas. */
+        liga_pago: String(c.pago_estado || "") === "pagado" ? null : c.pago_liga || null,
+      });
+    }
+
     /* ── si ya es paciente ── */
     if (accion === "quien") return json(await quienEs(a.telefono));
 
