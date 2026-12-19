@@ -10,9 +10,30 @@ import {
 } from "./lib/comun.mjs";
 import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
+import * as agenda from "./lib/agenda.mjs";
 import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
 export const config = { path: "/webhook" };
+
+/* A dónde le llegan a la doctora los avisos de Isabella.
+   Va en variable de entorno para poder cambiarlo sin tocar código; si
+   no está puesta, su número de siempre. */
+const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
+
+/* Un aviso a su WhatsApp. Nunca tumba lo que estaba pasando: si falla
+   —porque la ventana de 24 horas de Meta está cerrada, por ejemplo—
+   se apunta en el log y la vida sigue. El aviso también queda en la
+   bandeja del portal, así que no se pierde. */
+async function avisaADoctora(texto) {
+  if (!WA_AVISOS) return false;
+  try {
+    await enviarTexto(WA_AVISOS, texto);
+    return true;
+  } catch (e) {
+    console.error("No le llegó el aviso a la doctora:", e.message);
+    return false;
+  }
+}
 
 export default async (req, context) => {
   const url = new URL(req.url);
@@ -289,6 +310,36 @@ async function atenderMensaje(msg, nombre) {
     }
     await guardarChat(chat);
     return;
+  }
+
+  /* ── aviso de paciente nuevo ────────────────────────────────────
+     Alguien que nunca había escrito y que no está en el expediente.
+     Se le manda un WhatsApp a la doctora en cuanto llega, porque un
+     paciente nuevo es justo el que se va si nadie lo atiende, y ella
+     no vive metida en la bandeja del portal.
+
+     Se manda UNA sola vez por conversación: si la persona escribe
+     cinco mensajes seguidos no se le disparan cinco avisos. */
+  if (!chat.avisoNuevoEnviado) {
+    try {
+      /* "Nuevo" = no está en el expediente. Nada más. Contar mensajes
+         aquí fallaría: como esperamos unos segundos a que termine de
+         escribir, el chat ya puede traer dos o tres, y entonces el
+         aviso no saldría nunca. La bandera de arriba es la que evita
+         que se repita. */
+      const yaEsPaciente = await agenda.pacientePorWa(waId);
+      if (!yaEsPaciente) {
+        const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;
+        const loQueDijo = String(texto || "").trim().slice(0, 160);
+        await avisaADoctora(
+          `🆕 Paciente nuevo\n${quienEscribe}\n\n"${loQueDijo}"\n\nIsabella ya le está contestando.`
+        );
+        chat.avisoNuevoEnviado = Date.now();
+      }
+    } catch (e) {
+      /* que un aviso que falla NUNCA tumbe la respuesta al paciente */
+      console.error("No pude avisar del paciente nuevo:", e.message);
+    }
   }
 
   // Si la doctora tomó la conversación, Isabella no contesta
