@@ -80,7 +80,24 @@ export default async (req) => {
       if (!cita) {
         /* Un pago sin dueño NO se calla: se apunta para que ella lo vea
            y lo cruce a mano. Es justo lo que no queremos que pase en
-           silencio. */
+           silencio.
+
+           Pero una PRUEBA no es un pago. El botón de "enviar
+           notificación" del panel de Clip manda un aviso de mentiras,
+           y meter eso en las finanzas del consultorio sería peor que
+           no avisar: un renglón de dinero que nunca entró. Así que un
+           aviso sin monto, sin referencia o marcado como prueba se
+           anota en el log y ahí se queda. */
+        const esPrueba =
+          d?.test === true ||
+          /test|prueba|sandbox/i.test(String(d?.environment || d?.mode || "")) ||
+          !refPago ||
+          !(monto > 0);
+        if (esPrueba) {
+          console.log("Aviso de Clip de prueba o sin datos suficientes, no se registra:",
+            JSON.stringify(d).slice(0, 300));
+          return ok();
+        }
         console.error("Pago de Clip sin cita que le corresponda:", JSON.stringify(d).slice(0, 400));
         await agenda
           .sbPost("pagos_v2", {
