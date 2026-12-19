@@ -14,6 +14,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import * as agenda from "./agenda.mjs";
+import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
@@ -624,6 +625,27 @@ const TOOLS_BASE = [
   },
 
   /* ── documentos y mensajes al paciente ── */
+  {
+    name: "aceptar_hoy",
+    description:
+      "Acepta a alguien que pidió cita para hoy o fuera del horario normal. Aparta la cita, crea la liga de pago de Clip y se la manda al paciente por WhatsApp en un solo mensaje. " +
+      "Úsala cuando la doctora diga que sí a una de esas peticiones. No se atiende a nadie el mismo día sin que haya pagado antes: por eso la liga va junto con la confirmación, no después.",
+    input_schema: {
+      type: "object",
+      properties: {
+        telefono: { type: "string", description: "El del paciente, como escribió" },
+        nombre: { type: "string" },
+        paciente_id: { type: "string", description: "Si ya existe en el expediente" },
+        fecha: { type: "string", description: "2026-12-19. Si no dice, hoy" },
+        hora: { type: "string", description: "17:30, en 24 horas" },
+        duracion_min: { type: "number", description: "Si no dice, 60" },
+        tratamiento: { type: "string" },
+        monto: { type: "number", description: "Lo que se le va a cobrar" },
+        moneda: { type: "string", description: "MXN o USD. Si no dice, MXN" },
+      },
+      required: ["telefono", "hora", "monto"],
+    },
+  },
   {
     name: "mandar_al_paciente",
     description:
@@ -1253,6 +1275,97 @@ async function corre(nombre, a, quien, ctx) {
     }
 
     /* ── mandarle algo al paciente ── */
+    if (nombre === "aceptar_hoy") {
+      if (!puede("agenda")) return "No tienes permiso para agendar.";
+      const monto = Number(a.monto) || 0;
+      if (monto <= 0) return "¿De cuánto le cobro? Pregúntaselo a la doctora.";
+
+      const diez = agenda.diezDigitos(a.telefono || "");
+      if (diez.length < 10) return "Ese teléfono se ve incompleto.";
+      const fecha = a.fecha || agenda.hoyISO();
+      const hora = String(a.hora || "").slice(0, 5);
+      const duracion = Number(a.duracion_min) || 60;
+      const moneda = (a.moneda || "MXN").toUpperCase();
+      const tratamiento = a.tratamiento || "Por definir";
+
+      /* La cita se aparta primero, para que la liga pueda llevarla
+         adentro: así, cuando Clip avise del pago, el webhook sabe de
+         quién fue y la marca pagada sola. */
+      let cita;
+      try {
+        cita = await sbPost("citas_v2", {
+          nombre: a.nombre || null,
+          telefono: a.telefono,
+          paciente_id: a.paciente_id || null,
+          fecha, hora,
+          duracion_min: duracion,
+          tratamiento,
+          estado: "pendiente",
+          doctora: quien?.doctora || "itzel",
+          creada_por: "whatsapp-doctora",
+          pago_requerido: true,
+          notas: "Aceptada el mismo día por la doctora. Falta que pague.",
+        });
+      } catch (e) {
+        return `No pude apartar la cita: ${String(e.message).slice(0, 120)}`;
+      }
+      const citaId = (Array.isArray(cita) ? cita[0] : cita)?.id || null;
+
+      const liga = await ligaDeClip({
+        monto, moneda,
+        concepto: `${tratamiento} · ${a.nombre || "Cita"}`.slice(0, 250),
+        citaId,
+      });
+
+      const cuanto = moneda === "USD"
+        ? `US$${monto.toFixed(2)}`
+        : `$${monto.toLocaleString("es-MX")}`;
+      const aLaHora = agenda.horaEnPalabras(hora);
+
+      /* Sin liga NO se confirma. Decirle que sí y no poder cobrarle
+         es justo lo que ella quiere evitar: se queda apartada, pero
+         la doctora se entera de que falta la liga. */
+      if (!liga?.url) {
+        return {
+          hecho: false,
+          cita_id: citaId,
+          problema: "No se pudo crear la liga de pago de Clip.",
+          dile_a_la_doctora:
+            `Aparté la cita de ${aLaHora}, pero NO pude crear la liga de pago. ` +
+            `No le confirmé nada al paciente. Revisa Clip o mándale la liga a mano.`,
+        };
+      }
+
+      const texto =
+        `¡Listo! La doctora sí te puede atender hoy a las ${aLaHora}. 🙂\n\n` +
+        `Para dejarla apartada necesitamos el pago de ${cuanto} aquí:\n${liga.url}\n\n` +
+        `En cuanto se registre te confirmo. Te esperamos en Calz. Defensores de BC 40, Buena Vista.`;
+
+      const mandado = await enviar(diez.length === 10 ? "521" + diez : a.telefono, texto);
+      if (!mandado) {
+        return {
+          hecho: false,
+          cita_id: citaId,
+          liga: liga.url,
+          dile_a_la_doctora:
+            `Aparté la cita y creé la liga, pero no se la pude mandar por WhatsApp ` +
+            `(pasaron más de 24 h desde su último mensaje). Aquí está la liga para que se la pases: ${liga.url}`,
+        };
+      }
+
+      await sbPost("mensajes_v2", {
+        paciente_id: a.paciente_id || null, telefono: a.telefono,
+        nombre: a.nombre || null, direccion: "salida",
+        cuerpo: texto, origen: "whatsapp-doctora",
+      }).catch(() => {});
+
+      return {
+        hecho: true, cita_id: citaId, cuando: `${fecha} ${hora}`,
+        cobrado: cuanto, liga: liga.url,
+        nota: "Ya le mandé la confirmación con la liga. La cita queda pendiente hasta que pague.",
+      };
+    }
+
     if (nombre === "mandar_al_paciente") {
       if (!puede("documentos")) return "No tienes permiso para mandar documentos.";
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
@@ -1417,6 +1530,7 @@ Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de 
 - Si un tratamiento no tiene código CDT, dile, porque sin código el claim sale incompleto.
 - De lo que cubre una aseguranza, da lo que está capturado y nada más. Nunca le prometas al paciente lo que va a cubrir.
 - Para mandarle algo a un paciente usa mandar_al_paciente. Tú no le escribes a los pacientes por tu cuenta.
+- **Cuando alguien pidió cita para hoy y ella te dice que sí**, usa aceptar_hoy: aparta la cita, crea la liga de pago y se la manda al paciente en un mensaje. Si te falta la hora o el monto, pregúntaselos antes —son dos datos, una sola pregunta—. Nunca le confirmes a un paciente del mismo día sin liga de pago: si la liga falla, la cita queda apartada pero no le avisas, y se lo dices a ella.
 - Si una herramienta falla, dilo tal cual. No digas que quedó hecho si no quedó.
 
 # Lo que te llega en fotos

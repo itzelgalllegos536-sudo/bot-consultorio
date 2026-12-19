@@ -20,6 +20,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
+import { ligaDeClip } from "./lib/clip.mjs";
 
 export const config = { path: "/api/agendar" };
 
@@ -195,78 +196,6 @@ async function quienEs(telefono) {
   } catch (e) {
     console.error("No pude revisar si ya es paciente:", e.message);
     return { conocido: false, incierto: true };
-  }
-}
-
-/* ── la liga de pago ──────────────────────────────────────────────
-   Según la documentación de Clip (API de Checkout Redireccionado v2):
-     POST https://api.payclip.com/v2/checkout
-     Authorization: Basic <token>      ← Basic, no Bearer
-     amount, currency, purchase_description
-     redirection_url { success, error, default }
-     webhook_url  ← aquí avisa cuando pagan
-   La respuesta trae payment_request_id y la liga para mandar al
-   paciente.
-
-   Si no hay CLIP_API_KEY, o si algo falla, NO inventa una liga:
-   devuelve null, la cita se aparta igual y la doctora manda la liga
-   a mano. Más vale eso que mandar a alguien a una liga que no cobra. */
-/* Clip entrega dos valores: clave API y clave secreta. La cabecera
-   Basic es las dos juntas, separadas por dos puntos y codificadas en
-   base64. Se arma aquí para que ella no tenga que codificar nada a
-   mano: pega las dos tal como se las dio Clip.
-   Si solo hay una variable, se usa tal cual (por si alguien pega el
-   token ya armado). */
-function claveDeClip() {
-  /* Aguanta los dos nombres: CLIP_API_KEY y CLAVEAPIKEY, que es como
-     quedó escrita en Netlify. Mejor que el código se adapte a que
-     andar renombrando variables en producción. */
-  const api = process.env.CLIP_API_KEY || process.env.CLAVEAPIKEY;
-  const sec = process.env.CLIP_SECRET_KEY || process.env.CLAVESECRETA;
-  if (!api) return null;
-  if (!sec) return api.trim();
-  return Buffer.from(`${api.trim()}:${sec.trim()}`).toString("base64");
-}
-
-async function ligaDeClip({ monto, moneda, concepto, citaId }) {
-  const key = claveDeClip();
-  if (!key) return null;
-  const vuelve = process.env.URL_AGENDAR
-    || "https://consultorio-ig.netlify.app/agendar.html";
-  const avisa = process.env.URL_WEBHOOK_CLIP
-    || "https://bot-consultorio-itzel.netlify.app/api/clip";
-  try {
-    const r = await fetch("https://api.payclip.com/v2/checkout", {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${key}`,
-        "Content-Type": "application/json",
-        Accept: "application/vnd.com.payclip.v2+json",
-      },
-      body: JSON.stringify({
-        amount: r2(monto),
-        currency: (moneda || "MXN").toUpperCase(),
-        purchase_description: String(concepto || "Anticipo de cita").slice(0, 250),
-        /* la cita viaja aquí para reconocerla cuando avisen del pago */
-        metadata: citaId ? { cita_id: String(citaId) } : undefined,
-        redirection_url: {
-          success: `${vuelve}?pago=ok`,
-          error: `${vuelve}?pago=no`,
-          default: `${vuelve}?pago=no`,
-        },
-        webhook_url: avisa,
-      }),
-    });
-    if (!r.ok) {
-      console.error("Clip contestó", r.status, (await r.text()).slice(0, 300));
-      return null;
-    }
-    const d = await r.json();
-    const url = d?.payment_request_url || d?.url || d?.checkout_url || null;
-    return url ? { url, id: d?.payment_request_id || null } : null;
-  } catch (e) {
-    console.error("No pude pedirle la liga a Clip:", e.message);
-    return null;
   }
 }
 

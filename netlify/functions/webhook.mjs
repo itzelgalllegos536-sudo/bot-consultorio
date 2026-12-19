@@ -375,7 +375,9 @@ async function atenderMensaje(msg, nombre) {
         `Dijo: "${loQueDijo}"\n\n` +
         paraLaDoctora.map((x) => `· ${x.detalle}`).join("\n") +
         (paraHoy
-          ? `\n\nLe dije que ibas a confirmar. Contéstale tú.`
+          ? `\n\nLe dije que ibas a confirmar y me quedo esperando. ` +
+            `Si la aceptas, dime a qué hora y cuánto le cobro: yo le mando ` +
+            `la confirmación con la liga de pago.`
           : `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`)
       );
     }
