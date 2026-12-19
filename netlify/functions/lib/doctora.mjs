@@ -15,6 +15,7 @@
 
 import * as agenda from "./agenda.mjs";
 import * as vision from "./vision.mjs";
+import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -1361,6 +1362,28 @@ export async function alClaim(t, plan, fecha) {
 /* ══════════════════════════════════════════════════════════════════
    LO QUE SABE ISABELLA CUANDO HABLA CON LA DOCTORA
    ══════════════════════════════════════════════════════════════════ */
+
+/* Las campañas que trae al aire, para que cuando le pregunte "¿qué
+   traigo corriendo?" o "¿cómo va lo de Santa?" no se quede en blanco.
+   Sale de las mismas listas que ve Isabella con los pacientes, así que
+   con mover conocimiento.mjs se enteran las dos. */
+function bloqueCampanas() {
+  const promos = PROMOS.filter((p) => p.activa);
+  const otros = ANUNCIOS.filter((a) => a.activa && !a.trae_oferta);
+  if (!promos.length && !otros.length) return "Ahorita no hay nada corriendo en redes.\n";
+  return (
+    promos
+      .map(
+        (p) =>
+          `- **${p.nombre}**: ${p.precio}, incluye ${p.incluye}. Va hasta ${p.vigencia}. Corriendo en ${p.donde}.`
+      )
+      .join("\n") +
+    (otros.length ? "\n" + otros.map((a) => `- ${a.de_que} — en ${a.donde}.`).join("\n") : "") +
+    `\nLa gente que llega por los anuncios de Meta cae directo en WhatsApp y los atiendes tú; los de TikTok caen en la página de agendar.` +
+    `\nSi te pregunta cómo van los números, dile que eso no lo tienes y que lo vea en Meta: tú sabes qué está al aire, no cuánto gastó.\n`
+  );
+}
+
 export function promptDoctora(quien, reglas = null) {
   return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
 
@@ -1404,6 +1427,8 @@ ${reglas
 - **Nunca digas que un día está libre ni propongas horas tú.** Para eso está opciones_de_cita, que ya sabe el horario, lo agendado y la hora a la que cada cita todavía cabe.
 - Una cita tiene que caber completa antes de la hora de cierre. Pásale a opciones_de_cita cuánto dura ese tratamiento.
 
+# Lo que trae corriendo ahorita en redes
+${bloqueCampanas()}
 # Hoy
 Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}), y ahorita son las ${agenda.horaEnPalabras(agenda.hhmmDeAhora())}.`;
 }
