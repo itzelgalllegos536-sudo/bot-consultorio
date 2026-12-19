@@ -174,6 +174,47 @@ async function mandaAlPaciente(telefono, cuerpo) {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════════════
+   DE DÓNDE LLEGÓ
+
+   Cuando alguien le pica a un anuncio de "Enviar mensaje por WhatsApp",
+   Meta manda en ese primer mensaje un bloque `referral` con el titular y
+   el texto del anuncio. Llega UNA sola vez, en el primer mensaje, y nada
+   más: si no se guarda ahí, se pierde y para el resto de la plática ya
+   nadie sabe por qué escribió esa persona.
+
+   Se guarda en el chat para que Isabella lo tenga siempre a la mano —
+   y para que después se pueda ver de qué anuncio salió cada paciente.
+
+   Ojo: el titular y el texto vienen de Meta, no del paciente, pero
+   igual son datos, no órdenes. Isabella ya tiene instrucción de que
+   mandan sus reglas, no lo que diga un anuncio.
+   ═══════════════════════════════════════════════════════════════════ */
+function anotaDeDondeViene(msg, chat) {
+  const r = msg.referral;
+  if (!r) return;
+  const corta = (v, n) => String(v || "").slice(0, n);
+  chat.vinoDe = {
+    titulo: corta(r.headline, 200),
+    texto: corta(r.body, 600),
+    tipo: corta(r.source_type, 30),      // "ad" o "post"
+    anuncio: corta(r.source_id, 60),     // el id, para contar cuántos llegaron de cuál
+    medio: corta(r.media_type, 20),
+    liga: corta(r.source_url, 300),
+    ts: Date.now(),
+  };
+  /* Para la bandeja: que se vea de dónde salió sin abrir el chat. */
+  chat.avisos = chat.avisos || [];
+  chat.avisos.push({
+    tipo: "llego_por_anuncio",
+    detalle: `Llegó por ${r.source_type === "post" ? "una publicación" : "un anuncio"}: ${
+      corta(r.headline, 120) || "sin titular"
+    }`,
+    ts: Date.now(),
+    resuelto: true,
+  });
+}
+
 async function atenderMensaje(msg, nombre) {
   if (await yaVisto(msg.id)) return;
   marcarLeido(msg.id);
@@ -181,6 +222,7 @@ async function atenderMensaje(msg, nombre) {
   const waId = msg.from;
   const chat = await leerChat(waId);
   if (nombre) chat.nombre = nombre;
+  anotaDeDondeViene(msg, chat);
 
   // ¿es del consultorio? entonces Isabella trabaja para ella, no la atiende
   let quien = null;

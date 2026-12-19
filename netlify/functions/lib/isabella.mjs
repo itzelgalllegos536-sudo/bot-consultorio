@@ -287,6 +287,28 @@ export async function responderDoctora(chat, quien, enviar) {
  * Genera la respuesta de Isabella.
  * Devuelve { texto, avisos: [{tipo, detalle}] }
  */
+
+/* Lo que el anuncio trajo. El webhook lo guarda en el primer mensaje;
+   aquí se le dice a Isabella, en palabras, para que abra la plática
+   sabiendo a qué viene la persona en vez de preguntar "¿en qué te
+   puedo ayudar?" a alguien que acaba de picarle a una promoción. */
+function deDondeLlego(chat) {
+  const v = chat.vinoDe;
+  if (!v || !(v.titulo || v.texto)) return "";
+  const cuando = v.ts ? Math.round((Date.now() - v.ts) / 60000) : null;
+  const fresco =
+    cuando == null ? "" :
+    cuando < 60 ? " (le picó hace un rato, en esta misma plática)" :
+    ` (le picó hace ${Math.round(cuando / 60)} h; si ya pasó rato, no lo traigas de la nada)`;
+  return (
+    `\nEsta persona NO llegó sola: llegó por ${v.tipo === "post" ? "una publicación" : "un anuncio"}` +
+    ` de Instagram o Facebook${fresco}.` +
+    (v.titulo ? ` El anuncio decía: "${v.titulo}".` : "") +
+    (v.texto ? ` Y abajo: "${v.texto}".` : "") +
+    ` Sigue las reglas de "Cuando la persona llega por un anuncio".`
+  );
+}
+
 export async function responder(chat) {
   const messages = historialParaClaude(chat.mensajes);
   const avisos = [];
@@ -296,7 +318,8 @@ export async function responder(chat) {
     `\n\n# Contexto\n` +
     (chat.nombre ? `Nombre de perfil de WhatsApp: ${chat.nombre}. ` : "") +
     `Número: +${chat.wa_id}. ${quien}\n` +
-    `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.`;
+    `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.` +
+    deDondeLlego(chat);
 
   const texto = await vuelta({
     system: SYSTEM_PROMPT + contexto,
