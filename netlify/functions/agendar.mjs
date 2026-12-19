@@ -66,15 +66,39 @@ async function tiposDeCita() {
   const pct = Number(await config_("anticipo_pct", 50)) || 50;
 
   if (dela.length) {
+    /* Dos cosas viven en config_v2, en un solo renglón cada una, para
+       que se muevan sin tocar código:
+
+       tipos_publicos · qué se le ofrece a quien llega de la calle. Los
+         tipos de agenda_tipos_v2 son los internos de la doctora
+         (endodoncia, retiro de brackets, corona cementada): ésos no se
+         agendan solos desde una liga de TikTok. Si está vacío, se
+         ofrece nada más lo de primera vez.
+
+       precios_tipos · cuánto cuesta cada uno, en JSON por nombre. */
+    const publicos = String(await config_("tipos_publicos", "") || "")
+      .split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+    let precios = {};
+    try {
+      precios = JSON.parse(await config_("precios_tipos", "{}") || "{}");
+    } catch {
+      /* si el JSON viene mal, mejor sin precios que con precios locos */
+    }
+    const porDefecto = (n) =>
+      /valoraci|consulta|revisi|limpieza/i.test(String(n || ""));
+
     const out = [];
     for (const t of dela) {
-      const precio = r2(
-        await config_(`precio_tipo_${String(t.nombre || "").toLowerCase().replace(/\s+/g, "_")}`, 0)
-      );
+      const nom = String(t.nombre || "");
+      const sale = publicos.length
+        ? publicos.includes(nom.toLowerCase())
+        : porDefecto(nom);
+      if (!sale) continue;
+      const precio = r2(precios[nom] ?? 0);
       out.push({
         clave: String(t.id),
-        nombre: t.nombre,
-        nombre_en: t.nombre_en || t.nombre,
+        nombre: nom,
+        nombre_en: t.nombre_en || nom,
         duracion_min: Number(t.duracion_min) || 60,
         franja: t.franja || null,
         precio,
