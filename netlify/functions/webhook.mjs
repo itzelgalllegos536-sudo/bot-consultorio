@@ -355,9 +355,23 @@ async function atenderMensaje(msg, nombre) {
       // como visto, para que la bandeja muestre nada más lo que sí hay que atender
       chat.avisos.push({ ...a, ts: Date.now(), resuelto: Boolean(a.sinPendiente) });
     }
-    // Si piden hablar con la doctora o es urgente, Isabella se pausa en ese chat
-    if (avisos.some((a) => a.tipo === "hablar_con_doctora" || a.tipo === "urgente")) {
+    /* Isabella se calla y le pasa la conversación a la doctora cuando
+       piden hablar con ella, cuando es urgente, o —lo más importante—
+       cuando Isabella NO SABE. Vale más que la doctora conteste diez
+       minutos tarde a que Isabella invente un horario o un precio. */
+    const paraLaDoctora = avisos.filter((x) =>
+      x.tipo === "hablar_con_doctora" || x.tipo === "urgente" || x.tipo === "no_se");
+    if (paraLaDoctora.length) {
       chat.pausado = true;
+      const urge = paraLaDoctora.some((x) => x.tipo === "urgente");
+      const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;
+      const loQueDijo = String(texto || "").trim().slice(0, 200);
+      await avisaADoctora(
+        `${urge ? "🚨 URGENTE" : "✋ Isabella no contestó"}\n${quienEscribe}\n\n` +
+        `Dijo: "${loQueDijo}"\n\n` +
+        paraLaDoctora.map((x) => `· ${x.detalle}`).join("\n") +
+        `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`
+      );
     }
     if (respuesta) {
       await enviarTexto(waId, respuesta);

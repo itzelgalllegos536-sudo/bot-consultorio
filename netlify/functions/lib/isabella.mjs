@@ -8,13 +8,14 @@ const TOOLS = [
   {
     name: "registrar_aviso",
     description:
-      "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda.",
+      "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda. " +
+      "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora, la conversación queda en pausa y tú no le contestas nada a la persona. Es lo correcto: vale más que la doctora conteste tarde a que tú inventes un dato.",
     input_schema: {
       type: "object",
       properties: {
         tipo: {
           type: "string",
-          enum: ["cita", "seguro", "urgente", "hablar_con_doctora", "queja", "duda"],
+          enum: ["cita", "seguro", "urgente", "hablar_con_doctora", "queja", "duda", "no_se"],
         },
         detalle: {
           type: "string",
