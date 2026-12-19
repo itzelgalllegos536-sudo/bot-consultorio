@@ -196,8 +196,11 @@ async function quienEs(telefono) {
    Si solo hay una variable, se usa tal cual (por si alguien pega el
    token ya armado). */
 function claveDeClip() {
-  const api = process.env.CLIP_API_KEY;
-  const sec = process.env.CLIP_SECRET_KEY;
+  /* Aguanta los dos nombres: CLIP_API_KEY y CLAVEAPIKEY, que es como
+     quedó escrita en Netlify. Mejor que el código se adapte a que
+     andar renombrando variables en producción. */
+  const api = process.env.CLIP_API_KEY || process.env.CLAVEAPIKEY;
+  const sec = process.env.CLIP_SECRET_KEY || process.env.CLAVESECRETA;
   if (!api) return null;
   if (!sec) return api.trim();
   return Buffer.from(`${api.trim()}:${sec.trim()}`).toString("base64");
