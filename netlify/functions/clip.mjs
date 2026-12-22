@@ -19,7 +19,12 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import { confirmaAlPaciente, correoAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
+import {
+  confirmaAlPaciente,
+  correoAlPaciente,
+  avisaCitaNueva,
+  avisaALaDoctora,
+} from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/clip" };
 
@@ -114,14 +119,42 @@ export default async (req) => {
         return ok();
       }
 
-      await agenda.sbPatch("citas_v2", `id=eq.${cita.id}`, {
-        pago_estado: "pagado",
-        pago_en: new Date().toISOString(),
-        pago_ref: refPago || cita.pago_ref || null,
-        /* ya pagó: deja de ser un apartado con reloj */
-        estado: cita.estado === "apartada" ? "pendiente" : cita.estado,
-        apartada_hasta: null,
-      });
+      const marcado = await agenda
+        .sbPatch("citas_v2", `id=eq.${cita.id}`, {
+          pago_estado: "pagado",
+          pago_en: new Date().toISOString(),
+          pago_ref: refPago || cita.pago_ref || null,
+          /* ya pago: deja de ser un apartado con reloj */
+          estado: cita.estado === "apartada" ? "pendiente" : cita.estado,
+          apartada_hasta: null,
+        })
+        .then(() => null)
+        .catch((e) => e);
+
+      /* Si la base rechaza el renglon completo, lo unico que de verdad
+         importa es que la cita quede marcada como pagada: se reintenta
+         con eso solo. Un pago que entro y no se marca es un paciente al
+         que se le vuelve a cobrar en la puerta. */
+      if (marcado) {
+        console.error("No pude marcar la cita como pagada:", marcado.message);
+        const otra = await agenda
+          .sbPatch("citas_v2", `id=eq.${cita.id}`, {
+            pago_estado: "pagado",
+            pago_en: new Date().toISOString(),
+          })
+          .then(() => null)
+          .catch((e) => e);
+
+        if (otra) {
+          await avisaALaDoctora(
+            `Entro un pago y no pude marcarlo\n\n` +
+              `${cita.nombre || "Paciente"} - ${agenda.fechaEnPalabras(cita.fecha)}\n` +
+              `$${monto} ${(d?.currency || "MXN").toUpperCase()} - ref ${refPago || "?"}\n\n` +
+              `La base no lo acepto: ${String(otra.message).slice(0, 200)}\n\n` +
+              `El dinero si entro. Marcala a mano.`
+          ).catch(() => {});
+        }
+      }
 
       /* y el dinero queda registrado, como cualquier otro cobro */
       await agenda

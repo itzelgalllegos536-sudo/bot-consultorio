@@ -21,7 +21,12 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { ligaDeClip } from "./lib/clip.mjs";
-import { confirmaAlPaciente, correoAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
+import {
+  confirmaAlPaciente,
+  correoAlPaciente,
+  avisaCitaNueva,
+  avisaALaDoctora,
+} from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/agendar" };
 
@@ -252,10 +257,41 @@ export default async (req) => {
           const min = Number(await config_("minutos_apartado", 45)) || 45;
           d.apartada_hasta = new Date(Date.now() + min * 60000).toISOString();
         }
-        if (Object.keys(d).length)
-          await agenda.sbPatch("citas_v2", `id=eq.${cita.id}`, d).catch((e) =>
-            console.error("No pude completar la cita:", e.message)
-          );
+        /* Este renglon es el que guarda cuanto debe el paciente y su
+           liga de pago. Si falla y nadie se entera, la cita se ve como
+           si no debiera nada: eso ya paso una vez por una columna que
+           no existia, y el error se quedo en el log. Ahora se
+           reintenta con lo minimo indispensable y, si ni asi, ella se
+           entera en el momento. */
+        if (Object.keys(d).length) {
+          const fallo = await agenda
+            .sbPatch("citas_v2", `id=eq.${cita.id}`, d)
+            .then(() => null)
+            .catch((e) => e);
+
+          if (fallo) {
+            console.error("No pude completar la cita:", fallo.message);
+            const minimo = {};
+            for (const k of ["pago_requerido", "pago_monto", "pago_estado", "pago_liga", "pago_ref"])
+              if (d[k] !== undefined) minimo[k] = d[k];
+
+            const segundo = Object.keys(minimo).length
+              ? await agenda
+                  .sbPatch("citas_v2", `id=eq.${cita.id}`, minimo)
+                  .then(() => null)
+                  .catch((e) => e)
+              : fallo;
+
+            await avisaALaDoctora(
+              `No pude guardar el cobro de una cita\n\n` +
+                `${nombre} - ${agenda.fechaEnPalabras(a.fecha)} a las ${agenda.horaEnPalabras(a.hora)}\n` +
+                `Cobro: $${anticipo} ${t?.moneda || "MXN"}\n\n` +
+                (segundo
+                  ? `La base no lo acepto: ${String(segundo.message).slice(0, 200)}\n\nCobrale a mano.`
+                  : `El cobro ya quedo apuntado; lo unico que no se guardo fue el reloj del apartado.`)
+            ).catch(() => {});
+          }
+        }
       }
 
       /* ── avisar que entró ────────────────────────────────────
