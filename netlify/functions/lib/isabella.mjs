@@ -1,5 +1,5 @@
 import { SYSTEM_PROMPT } from "./conocimiento.mjs";
-import { tiposDeCita, politicaDeCitas } from "./tipos.mjs";
+import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 
@@ -352,7 +352,13 @@ async function listaDePrecios(en) {
     return `- ${nom}: ${paga}. Dura ${t.duracion_min} minutos.${t.etiqueta ? ` (${t.etiqueta})` : ""}`;
   });
   const politica = await politicaDeCitas(en).catch(() => "");
+  /* Cuanto tiempo se le guarda el horario a quien aparta y todavia no
+     paga. Isabella lo tiene que saber: si manda una liga de pago sin
+     decir que el lugar no espera para siempre, el paciente se confia,
+     paga al otro dia y llega a un horario que ya no es suyo. */
+  const minutos = Number(await config_("minutos_apartado", 30)) || 30;
   return `\n\n# Para qué se puede agendar (precios de hoy)\n${renglones.join("\n")}\nEstos son los precios buenos. No los conviertas ni los redondees: dilos como vienen.` +
+    `\n\n# El horario se guarda ${minutos} minutos\nCuando alguien aparta y todavía no paga, su horario se le guarda ${minutos} minutos y después vuelve a quedar libre. Dilo siempre que mandes una liga de pago, sin presionar: es para que no paguen al otro día y se encuentren con que ya no está. Si se les pasó, no es regaño: se les vuelve a buscar lugar.` +
     (politica ? `\n\n# Cambios y faltas\n${politica}\nSi preguntan qué pasa si no pueden venir o si les devuelven su dinero, contesta esto tal cual, sin suavizarlo ni endurecerlo.` : "");
 }
 

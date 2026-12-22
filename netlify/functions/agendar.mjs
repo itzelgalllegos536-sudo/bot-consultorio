@@ -112,7 +112,7 @@ export default async (req) => {
       const id = String(a.cita || a.c || "").trim();
       if (!/^[0-9a-f-]{20,}$/i.test(id)) return json({ error: "Cita no válida." }, 400);
       const filas = await agenda
-        .sbGet("citas_v2", `id=eq.${id}&select=id,fecha,hora,tipo_id,duracion_min,pago_estado,pago_monto,pago_moneda,pago_liga,pago_requerido`)
+        .sbGet("citas_v2", `id=eq.${id}&select=id,fecha,hora,tipo_id,duracion_min,pago_estado,pago_monto,pago_moneda,pago_liga,pago_requerido,apartada_hasta`)
         .catch(() => []);
       const c = filas[0];
       if (!c) return json({ error: "No encuentro esa cita." }, 404);
@@ -134,6 +134,9 @@ export default async (req) => {
            Dejarlo sin botón lo obliga a volver a agendar y acabaría
            con dos citas. */
         liga_pago: String(c.pago_estado || "") === "pagado" ? null : c.pago_liga || null,
+        /* Si vuelve a abrir la pagina, el reloj sigue donde iba. */
+        apartada_hasta:
+          String(c.pago_estado || "") === "pagado" ? null : c.apartada_hasta || null,
       });
     }
 
@@ -244,6 +247,9 @@ export default async (req) => {
 
       /* La cita se aparta con su anticipo apuntado. Si hubo liga, se
          guarda; si no, queda pendiente y la doctora la manda. */
+      let apartadaHasta = null;
+      let minutosApartado = 0;
+
       if (cita?.id) {
         const d = { ...extra };
         if (r.pagaAnticipo) {
@@ -252,43 +258,72 @@ export default async (req) => {
           d.pago_estado = liga ? "pendiente" : "por_enviar";
           if (liga) d.pago_liga = liga;
           if (pagoRef) d.pago_ref = pagoRef;
+          /* El lugar se le guarda un rato mientras paga. Pasado ese
+             rato, seguimiento.mjs lo suelta y el horario vuelve a
+             estar libre. Sin esta hora, la cita se queda ocupando el
+             horario para siempre aunque nunca paguen. */
+          minutosApartado = Number(await config_("minutos_apartado", 30)) || 30;
+          apartadaHasta = new Date(Date.now() + minutosApartado * 60000).toISOString();
+          d.apartada_hasta = apartadaHasta;
           d.estado = "apartada";
-          /* se guarda el lugar un rato mientras paga */
-          const min = Number(await config_("minutos_apartado", 45)) || 45;
-          d.apartada_hasta = new Date(Date.now() + min * 60000).toISOString();
         }
-        /* Este renglon es el que guarda cuanto debe el paciente y su
-           liga de pago. Si falla y nadie se entera, la cita se ve como
-           si no debiera nada: eso ya paso una vez por una columna que
-           no existia, y el error se quedo en el log. Ahora se
-           reintenta con lo minimo indispensable y, si ni asi, ella se
-           entera en el momento. */
-        if (Object.keys(d).length) {
-          const fallo = await agenda
-            .sbPatch("citas_v2", `id=eq.${cita.id}`, d)
+
+        const guarda = (campos) =>
+          agenda
+            .sbPatch("citas_v2", `id=eq.${cita.id}`, campos)
             .then(() => null)
             .catch((e) => e);
 
+        /* Aqui se guarda cuanto debe el paciente, su liga y hasta
+           cuando se le aparta el lugar. Si esto falla y nadie se
+           entera, la cita se ve como si no debiera nada: ya paso una
+           vez por una columna que no existia y el error se quedo en el
+           log, callado.
+
+           Por eso se intenta en tres pasos, de lo completo a lo
+           indispensable, y si algo se queda fuera ella se entera en el
+           momento y sabe exactamente que le falta a esa cita. */
+        if (Object.keys(d).length) {
+          let fallo = await guarda(d);
+
+          /* El estado "apartada" es lo mas probable de que la base no
+             acepte, y lo menos importante de todo esto. */
+          if (fallo && d.estado) {
+            const { estado, ...sinEstado } = d;
+            if (!(await guarda(sinEstado))) fallo = null;
+          }
+
           if (fallo) {
             console.error("No pude completar la cita:", fallo.message);
+
+            /* Ultimo recurso: que al menos quede apuntado el cobro.
+               Sin esto la cita se veria gratis. */
             const minimo = {};
             for (const k of ["pago_requerido", "pago_monto", "pago_estado", "pago_liga", "pago_ref"])
               if (d[k] !== undefined) minimo[k] = d[k];
+            const ultimo = Object.keys(minimo).length ? await guarda(minimo) : fallo;
 
-            const segundo = Object.keys(minimo).length
-              ? await agenda
-                  .sbPatch("citas_v2", `id=eq.${cita.id}`, minimo)
-                  .then(() => null)
-                  .catch((e) => e)
-              : fallo;
+            /* No se guardo la hora del apartado, asi que la pagina no
+               debe prometerle al paciente un reloj que no existe. */
+            apartadaHasta = null;
+            minutosApartado = 0;
+
+            const quien =
+              `${nombre} \u00b7 ${agenda.fechaEnPalabras(a.fecha)} a las ${agenda.horaEnPalabras(a.hora)}`;
 
             await avisaALaDoctora(
-              `No pude guardar el cobro de una cita\n\n` +
-                `${nombre} - ${agenda.fechaEnPalabras(a.fecha)} a las ${agenda.horaEnPalabras(a.hora)}\n` +
-                `Cobro: $${anticipo} ${t?.moneda || "MXN"}\n\n` +
-                (segundo
-                  ? `La base no lo acepto: ${String(segundo.message).slice(0, 200)}\n\nCobrale a mano.`
-                  : `El cobro ya quedo apuntado; lo unico que no se guardo fue el reloj del apartado.`)
+              ultimo
+                ? `No pude guardar el cobro de una cita\n\n` +
+                    `${quien}\n` +
+                    `Cobro: $${anticipo} ${t?.moneda || "MXN"}\n\n` +
+                    `La base no lo acept\u00f3: ${String(ultimo.message).slice(0, 200)}\n\n` +
+                    `Esa cita qued\u00f3 sin su cobro apuntado. C\u00f3brale a mano.`
+                : `Una cita se apart\u00f3 pero no se libera sola\n\n` +
+                    `${quien}\n` +
+                    `Cobro: $${anticipo} ${t?.moneda || "MXN"} \u00b7 pendiente\n\n` +
+                    `La cita y su cobro quedaron bien. Lo que no se guard\u00f3 es la hora ` +
+                    `en que se suelta el lugar si no paga, as\u00ed que ese horario se queda ` +
+                    `ocupado hasta que t\u00fa lo muevas.`
             ).catch(() => {});
           }
         }
@@ -330,6 +365,12 @@ export default async (req) => {
         precio: t?.precio ?? null,
         moneda: t?.moneda || "MXN",
         liga_pago: liga,
+        /* Hasta cuando se le guarda el horario, para que la pagina se
+           lo diga al paciente con el reloj corriendo en vez de dejarlo
+           creer que su lugar lo espera para siempre. Va vacio cuando
+           no hay nada que pagar o cuando no se pudo guardar. */
+        apartada_hasta: apartadaHasta,
+        minutos_apartado: minutosApartado || null,
         /* true cuando hay que pagar pero todavía no hay liga: la
            doctora la manda por WhatsApp */
         liga_pendiente: Boolean(r.pagaAnticipo && anticipo > 0 && !liga),

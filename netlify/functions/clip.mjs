@@ -119,13 +119,22 @@ export default async (req) => {
         return ok();
       }
 
+      /* Puede llegar un pago de una cita a la que ya se le solto el
+         horario por no haber pagado a tiempo. El dinero entro, asi que
+         la cita revive; pero ese horario pudo habersele dado a alguien
+         mas, y eso lo tiene que ver la doctora, no el sistema. */
+      const revivida =
+        String(cita.estado || "") === "cancelada" ||
+        String(cita.pago_estado || "") === "vencido";
+
       const marcado = await agenda
         .sbPatch("citas_v2", `id=eq.${cita.id}`, {
           pago_estado: "pagado",
           pago_en: new Date().toISOString(),
           pago_ref: refPago || cita.pago_ref || null,
           /* ya pago: deja de ser un apartado con reloj */
-          estado: cita.estado === "apartada" ? "pendiente" : cita.estado,
+          estado:
+            cita.estado === "apartada" || revivida ? "pendiente" : cita.estado,
           apartada_hasta: null,
         })
         .then(() => null)
@@ -154,6 +163,16 @@ export default async (req) => {
               `El dinero si entro. Marcala a mano.`
           ).catch(() => {});
         }
+      }
+
+      if (revivida) {
+        await avisaALaDoctora(
+          `\u26A0\uFE0F Pag\u00f3 tarde, revisa el horario\n\n` +
+            `${cita.nombre || "Paciente"}\n` +
+            `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}\n\n` +
+            `Ese horario ya se hab\u00eda liberado porque no pag\u00f3 a tiempo, y ahora s\u00ed entr\u00f3 el pago. ` +
+            `La cita volvi\u00f3 a quedar puesta, pero revisa que no se lo hayas dado a alguien m\u00e1s.`
+        ).catch(() => {});
       }
 
       /* y el dinero queda registrado, como cualquier otro cobro */

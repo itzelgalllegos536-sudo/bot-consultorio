@@ -34,6 +34,10 @@ const HORA = 60 * MIN;
 const ANTES_DE_INSISTIR = 20 * MIN;
 /* Y cuánto se espera para dar por cerrada una plática sin cita. */
 const PARA_DARLO_POR_IDO = 3 * HORA;
+/* Margen antes de soltarle el lugar a quien se le venció el apartado.
+   Alguien puede estar terminando de pagar justo cuando se cumple la
+   hora, y quitarle el horario en ese momento sería una grosería. */
+const GRACIA = 10 * MIN;
 
 const dinero = (n, m) => ((m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`);
 
@@ -44,7 +48,11 @@ async function sinPagar() {
   try {
     citas = await agenda.sbGet(
       "citas_v2",
-      "pago_requerido=is.true&pago_estado=in.(pendiente,por_enviar)&estado=eq.apartada" +
+      /* Sin filtrar por estado: si la base no acepta el valor
+         "apartada", esta consulta no devolvia nunca nada y nadie
+         recibia su recordatorio de pago. Lo que define a una cita por
+         cobrar es el pago, no la etiqueta. */
+      "pago_requerido=is.true&pago_estado=in.(pendiente,por_enviar)&estado=neq.cancelada" +
         "&select=id,nombre,telefono,email,fecha,hora,tratamiento,pago_monto,pago_moneda,pago_liga,created_at,aviso_pago_en"
     );
   } catch (e) {
@@ -103,6 +111,77 @@ async function sinPagar() {
 const primeraDelPaciente = (chat) =>
   (chat?.mensajes || []).find((m) => m && m.de !== "isabella" && m.texto)?.texto || "";
 
+/* ── 2 · se le venció el apartado ────────────────────────────────
+   El horario se le guarda un rato mientras paga. Si no pagó, el lugar
+   tiene que volver a estar libre: si no, una cita que nadie pagó se
+   queda ocupando las 5 de la tarde del miércoles para siempre. */
+
+async function apartadosVencidos() {
+  const corte = new Date(Date.now() - GRACIA).toISOString();
+  let citas = [];
+  try {
+    citas = await agenda.sbGet(
+      "citas_v2",
+      `apartada_hasta=not.is.null&apartada_hasta=lt.${corte}` +
+        "&pago_estado=in.(pendiente,por_enviar)&estado=neq.cancelada" +
+        "&select=id,nombre,telefono,email,fecha,hora,tratamiento,pago_monto,pago_moneda"
+    );
+  } catch (e) {
+    console.error("No pude leer los apartados vencidos:", e.message);
+    return 0;
+  }
+
+  let sueltos = 0;
+  for (const c of citas) {
+    const cuando = `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`;
+
+    /* Se cancela en vez de borrarse: ella la sigue viendo en su
+       historial y sabe que ese paciente llegó hasta aquí. */
+    const fallo = await agenda
+      .sbPatch("citas_v2", `id=eq.${c.id}`, {
+        estado: "cancelada",
+        cancelada_en: new Date().toISOString(),
+        pago_estado: "vencido",
+        apartada_hasta: null,
+      })
+      .then(() => null)
+      .catch((e) => e);
+
+    if (fallo) {
+      console.error("No pude soltar el apartado:", fallo.message);
+      continue;
+    }
+
+    /* Al paciente, por correo, sin regaño: se le dice que su horario
+       se liberó y que puede volver a agendar. */
+    const para = String(c.email || "").trim();
+    if (para.includes("@")) {
+      try {
+        await mandaCorreo({
+          para,
+          asunto: `Se liberó tu horario del ${agenda.fechaEnPalabras(c.fecha)}`,
+          html:
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Hola ${String(c.nombre || "").split(" ")[0]},</p>` +
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Como no alcanzó a entrar el pago, tu horario del <b>${cuando}</b> volvió a quedar disponible.</p>` +
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Si todavía lo quieres, puedes apartarlo otra vez; y si ya se ocupó, con gusto te buscamos otro que te acomode.</p>` +
+            `<p style="font-family:system-ui;font-size:13px;color:#857B79">No se te cobró nada.</p>`,
+        });
+      } catch (e) {
+        console.error("No pude avisarle que se liberó:", e.message);
+      }
+    }
+
+    await avisaALaDoctora(
+      `\u{1F513} Se liberó un horario\n\n${c.nombre || "Sin nombre"}\n${c.telefono || "sin teléfono"}\n${cuando}` +
+        (c.tratamiento ? `\n${c.tratamiento}` : "") +
+        `\n\nApartó y no pagó ${dinero(c.pago_monto, c.pago_moneda)}, así que ese horario ya está libre otra vez.`
+    ).catch(() => {});
+
+    sueltos++;
+  }
+  return sueltos;
+}
+
 async function sinReservar() {
   let chats = [];
   try {
@@ -153,8 +232,17 @@ async function sinReservar() {
 
 export default async () => {
   try {
-    const [pagos, idos] = await Promise.all([sinPagar(), sinReservar()]);
-    return Response.json({ hecho: true, sin_pagar: pagos, sin_reservar: idos });
+    const [pagos, sueltos, idos] = await Promise.all([
+      sinPagar(),
+      apartadosVencidos(),
+      sinReservar(),
+    ]);
+    return Response.json({
+      hecho: true,
+      sin_pagar: pagos,
+      horarios_liberados: sueltos,
+      sin_reservar: idos,
+    });
   } catch (e) {
     console.error("El seguimiento falló:", e.message);
     return Response.json({ hecho: false, error: e.message }, { status: 500 });
