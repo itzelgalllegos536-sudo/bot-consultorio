@@ -590,6 +590,10 @@ export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel"
 export async function apartar({
   fecha, hora, duracion = 60, doctora = "itzel",
   nombre, telefono, pacienteId = null, tratamiento = "", conocido = false,
+  /* Cual de los tipos de cita es. No se guardaba, y sin esto la
+     pantalla de "ya pagaste" no puede decir de que era la cita: salia
+     "Por definir" despues de cobrarle. */
+  tipoId = null,
   /* De donde salio la cita. No es un detalle: la doctora necesita
      saber si la persona escogio sola en la pagina o si Isabella le
      dio opciones por WhatsApp, porque son dos conversaciones
@@ -608,6 +612,7 @@ export async function apartar({
     paciente_id: pacienteId,
     fecha, hora,
     tratamiento: tratamiento || "Por definir",
+    ...(tipoId ? { tipo_id: String(tipoId) } : {}),
     estado: "pendiente",
     duracion_min: duracion,
     doctora,

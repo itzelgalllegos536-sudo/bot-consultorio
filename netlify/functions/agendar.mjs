@@ -187,7 +187,11 @@ export default async (req) => {
         cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
         fecha: c.fecha,
         hora: c.hora,
-        tipo: t ? (en ? t.nombre_en || t.nombre : t.nombre) : null,
+        /* Si la cita no trae tipo -las de antes no lo guardaban- al
+           menos va el nombre del tratamiento que quedo apuntado. Mas
+           vale eso que "Por definir" en la pantalla de alguien que
+           acaba de pagar. */
+        tipo: t ? (en ? t.nombre_en || t.nombre : t.nombre) : (c.tratamiento || null),
         duracion_min: Number(c.duracion_min) || t?.duracion_min || null,
         pagado: String(c.pago_estado || "") === "pagado",
         paga_anticipo: Boolean(c.pago_requerido),
@@ -264,6 +268,7 @@ export default async (req) => {
           telefono,
           pacienteId: yo.paciente_id || null,
           tratamiento: t?.nombre || a.motivo || "Por definir",
+          tipoId: t?.clave || null,
           conocido: yo.conocido,
         });
       } catch (e) {
