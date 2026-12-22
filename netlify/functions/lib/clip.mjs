@@ -110,7 +110,17 @@ async function ligaDeClip({ monto, moneda, concepto, citaId }) {
    Esto es lo que permite que el sistema no dependa de que el aviso
    llegue: cuando el paciente regresa de pagar, la pagina pregunta, y
    si Clip dice que si, la cita se marca en ese momento. */
-const PAGADO = /^(COMPLETED|APPROVED|PAID|SUCCESS|SUCCEEDED)$/i;
+/* Clip no usa un solo nombre para el mismo estado: el webhook manda
+   "COMPLETED" y la consulta manda "CHECKOUT_COMPLETED". Comparando
+   contra la palabra exacta, la segunda nunca coincidia y un cobro
+   que si habia entrado se quedaba sin marcar.
+
+   Por eso se busca la palabra dentro del estado, y se descartan
+   primero los que llevan una palabra de que no entro: asi un
+   "CHECKOUT_CANCELED" no se cuela por traer otra cosa. */
+const NO_ENTRO = /(CANCEL|EXPIR|DECLIN|REJECT|FAIL|REFUND|CHARGEBACK|PENDING|CREATED)/i;
+const SI_ENTRO = /(COMPLETED|APPROVED|PAID|SUCCESS|SUCCEEDED)/i;
+const PAGADO = { test: (e) => !NO_ENTRO.test(String(e)) && SI_ENTRO.test(String(e)) };
 
 async function estadoDeClip(paymentRequestId) {
   const key = claveDeClip();

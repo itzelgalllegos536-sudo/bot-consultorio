@@ -19,7 +19,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import { estadoDeClip } from "./lib/clip.mjs";
+import { estadoDeClip, PAGADO } from "./lib/clip.mjs";
 import { marcaPagada } from "./lib/pagos.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
@@ -85,7 +85,7 @@ export default async (req) => {
     if (estado === "CREATED" || estado === "PENDING") return ok();
 
     /* ── pago ── */
-    if (estado === "CHECKOUT_COMPLETED" || estado === "COMPLETED" || estado === "APPROVED") {
+    if (PAGADO.test(estado)) {
       /* El aviso es el timbre; la verdad se le pregunta a Clip. Asi
          viene el monto de verdad, y asi no se marca como pagada una
          cita por un aviso que cualquiera podria mandar a esta URL. */
