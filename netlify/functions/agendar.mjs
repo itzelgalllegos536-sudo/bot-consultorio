@@ -112,10 +112,48 @@ export default async (req) => {
       const id = String(a.cita || a.c || "").trim();
       if (!/^[0-9a-f-]{20,}$/i.test(id)) return json({ error: "Cita no válida." }, 400);
       const filas = await agenda
-        .sbGet("citas_v2", `id=eq.${id}&select=id,fecha,hora,tipo_id,duracion_min,pago_estado,pago_monto,pago_moneda,pago_liga,pago_requerido,apartada_hasta`)
+        .sbGet("citas_v2", `id=eq.${id}&select=*`)
         .catch(() => []);
-      const c = filas[0];
+      let c = filas[0];
       if (!c) return json({ error: "No encuentro esa cita." }, 404);
+
+      /* ── preguntarle a Clip, no al link de regreso ──────────────
+         El paciente vuelve de pagar con un "?pago=ok" en la URL que
+         cualquiera podria teclear, y el aviso de Clip puede tardar o
+         no llegar. Asi que si la cita sigue debiendo y tiene su
+         referencia de cobro, aqui se le pregunta a Clip directamente
+         y, si dice que entro, se marca en este momento.
+
+         Esto es lo que hace que el sistema no dependa del aviso: las
+         dos puertas llevan al mismo lugar y la primera que llegue
+         gana. marcaPagada no duplica nada si la otra ya paso. */
+      if (
+        Boolean(c.pago_requerido) &&
+        String(c.pago_estado || "") !== "pagado" &&
+        c.pago_ref
+      ) {
+        try {
+          const { estadoDeClip } = await import("./lib/clip.mjs");
+          const real = await estadoDeClip(c.pago_ref);
+          if (real?.pagado) {
+            const { marcaPagada } = await import("./lib/pagos.mjs");
+            await marcaPagada(c, {
+              monto: real.monto,
+              moneda: real.moneda,
+              ref: c.pago_ref,
+              de: "regreso",
+            });
+            const otra = await agenda
+              .sbGet("citas_v2", `id=eq.${id}&select=*`)
+              .catch(() => []);
+            if (otra[0]) c = otra[0];
+          }
+        } catch (e) {
+          /* Si Clip no contesta, no se inventa nada: la pantalla va a
+             decir que no se pudo confirmar, que es la verdad. */
+          console.error("No pude verificar el pago con Clip:", e.message);
+        }
+      }
       const en = a.en === true || a.en === "true";
       const tipos = await tiposDeCita(en);
       const t = tipos.find((x) => x.clave === String(c.tipo_id)) || null;

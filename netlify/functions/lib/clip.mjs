@@ -101,4 +101,51 @@ async function ligaDeClip({ monto, moneda, concepto, citaId }) {
   }
 }
 
-export { claveDeClip, ligaDeClip };
+/* ── preguntarle a Clip si ese cobro entro ────────────────────────
+   El aviso de Clip (webhook) es nada mas el timbre: dice que algo
+   paso con ese cobro, no cuanto ni si de verdad entro. La verdad se
+   pregunta aqui, con el mismo payment_request_id que se guardo al
+   crear la liga.
+
+   Esto es lo que permite que el sistema no dependa de que el aviso
+   llegue: cuando el paciente regresa de pagar, la pagina pregunta, y
+   si Clip dice que si, la cita se marca en ese momento. */
+const PAGADO = /^(COMPLETED|APPROVED|PAID|SUCCESS|SUCCEEDED)$/i;
+
+async function estadoDeClip(paymentRequestId) {
+  const key = claveDeClip();
+  const id = String(paymentRequestId || "").trim();
+  if (!key || !id) return null;
+  try {
+    const r = await fetch(`https://api.payclip.com/v2/checkout/${encodeURIComponent(id)}`, {
+      headers: {
+        Authorization: `Basic ${key}`,
+        Accept: "application/vnd.com.payclip.v2+json",
+      },
+    });
+    if (!r.ok) {
+      console.error("Clip no quiso decirme el estado:", r.status, (await r.text()).slice(0, 300));
+      return null;
+    }
+    const d = await r.json();
+    /* Clip no siempre nombra igual los campos segun el endpoint, asi
+       que se buscan por varios nombres en vez de confiar en uno. */
+    const estado = String(
+      d?.status || d?.resource_status || d?.payment_status || d?.state || ""
+    ).toUpperCase();
+    const monto = Number(d?.amount ?? d?.total ?? d?.paid_amount ?? 0) || 0;
+    return {
+      pagado: PAGADO.test(estado),
+      estado,
+      monto,
+      moneda: String(d?.currency || "MXN").toUpperCase(),
+      recibo: d?.receipt_no || d?.transaction_id || null,
+      crudo: d,
+    };
+  } catch (e) {
+    console.error("No pude preguntarle a Clip:", e.message);
+    return null;
+  }
+}
+
+export { claveDeClip, ligaDeClip, estadoDeClip, PAGADO };

@@ -19,12 +19,9 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import {
-  confirmaAlPaciente,
-  correoAlPaciente,
-  avisaCitaNueva,
-  avisaALaDoctora,
-} from "./lib/avisos-cita.mjs";
+import { estadoDeClip } from "./lib/clip.mjs";
+import { marcaPagada } from "./lib/pagos.mjs";
+import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/clip" };
 
@@ -61,21 +58,51 @@ export default async (req) => {
       return ok();
     }
 
-    const estado = String(d?.status || d?.state || "").toUpperCase();
+    /* ── donde Clip manda de verdad el estado ──────────────────
+       Esto estuvo mal meses y no se notaba. El aviso de Clip viene
+       asi:
+
+         { payment_request_id, resource: "CHECKOUT",
+           resource_status: "COMPLETED", transaction_id, ... }
+
+       El estado va en resource_status. El codigo lo buscaba en
+       "status", que no existe, asi que leia vacio, nunca coincidia
+       con "pagado" y contestaba 200 como si todo bien. Clip quedaba
+       contento y la cita se quedaba en pendiente para siempre.
+
+       El aviso tampoco trae el monto ni la metadata: por eso abajo
+       se le vuelve a preguntar a Clip. */
+    const estado = String(
+      d?.resource_status || d?.status || d?.state || ""
+    ).toUpperCase();
     const refPago = d?.payment_request_id || d?.id || null;
-    const monto = Number(d?.amount) || 0;
     const citaId = citaDelAviso(d);
 
-    /* ── pagó ── */
-    if (estado === "CHECKOUT_COMPLETED" || estado === "COMPLETED" || estado === "APPROVED") {
-      let cita = null;
+    console.log("Aviso de Clip:", estado, "ref", refPago);
 
+    /* "CREATED" es el aviso de que la liga se acaba de crear. No es
+       un pago; si no se ignora, se confunde con uno. */
+    if (estado === "CREATED" || estado === "PENDING") return ok();
+
+    /* ── pago ── */
+    if (estado === "CHECKOUT_COMPLETED" || estado === "COMPLETED" || estado === "APPROVED") {
+      /* El aviso es el timbre; la verdad se le pregunta a Clip. Asi
+         viene el monto de verdad, y asi no se marca como pagada una
+         cita por un aviso que cualquiera podria mandar a esta URL. */
+      const real = refPago ? await estadoDeClip(refPago) : null;
+      if (real && !real.pagado) {
+        console.log("Clip dice que ese cobro esta en", real.estado, "- no lo marco");
+        return ok();
+      }
+
+      let cita = null;
       if (citaId) {
         const l = await agenda.sbGet("citas_v2", `id=eq.${citaId}&select=*`).catch(() => []);
         cita = l[0] || null;
       }
-      /* si no vino la cita, se busca por la referencia que se guardó
-         al crear la liga */
+      /* Casi siempre entra por aqui: el aviso de Clip no trae la
+         metadata, asi que la cita se encuentra por la referencia que
+         se guardo cuando se creo la liga. */
       if (!cita && refPago) {
         const l = await agenda
           .sbGet("citas_v2", `pago_ref=eq.${encodeURIComponent(refPago)}&select=*&limit=1`)
@@ -83,24 +110,17 @@ export default async (req) => {
         cita = l[0] || null;
       }
 
-      if (!cita) {
-        /* Un pago sin dueño NO se calla: se apunta para que ella lo vea
-           y lo cruce a mano. Es justo lo que no queremos que pase en
-           silencio.
+      const monto = real?.monto || Number(d?.amount) || 0;
+      const divisa = real?.moneda || String(d?.currency || "MXN").toUpperCase();
 
-           Pero una PRUEBA no es un pago. El botón de "enviar
-           notificación" del panel de Clip manda un aviso de mentiras,
-           y meter eso en las finanzas del consultorio sería peor que
-           no avisar: un renglón de dinero que nunca entró. Así que un
-           aviso sin monto, sin referencia o marcado como prueba se
-           anota en el log y ahí se queda. */
-        const esPrueba =
-          d?.test === true ||
-          /test|prueba|sandbox/i.test(String(d?.environment || d?.mode || "")) ||
-          !refPago ||
-          !(monto > 0);
-        if (esPrueba) {
-          console.log("Aviso de Clip de prueba o sin datos suficientes, no se registra:",
+      if (!cita) {
+        /* Un pago sin duena NO se calla: se apunta para que ella lo
+           vea y lo cruce a mano. Pero una prueba no es un pago: el
+           boton de "enviar notificacion" del panel de Clip manda un
+           aviso de mentiras, y meterlo en las finanzas del consultorio
+           seria peor que no avisar. */
+        if (!refPago || !(monto > 0)) {
+          console.log("Aviso de Clip sin datos suficientes, no se registra:",
             JSON.stringify(d).slice(0, 300));
           return ok();
         }
@@ -108,102 +128,23 @@ export default async (req) => {
         await agenda
           .sbPost("pagos_v2", {
             monto,
-            moneda: (d?.currency || "MXN").toUpperCase(),
+            moneda: divisa,
             metodo: "Clip",
             origen: "paciente",
-            concepto: `Pago en línea sin cita identificada · ref ${refPago || "?"}`,
+            concepto: `Pago en linea sin cita identificada - ref ${refPago}`,
             fecha: agenda.hoyISO(),
             registrado_por: "clip-webhook",
           })
           .catch((e) => console.error("Tampoco pude apuntarlo:", e.message));
+        await avisaALaDoctora(
+          `\u{1F4B3} Entr\u00f3 un pago que no s\u00e9 de qui\u00e9n es\n\n` +
+            `$${monto} ${divisa}\nref ${refPago}\n\n` +
+            `Qued\u00f3 apuntado en pagos, pero sin cita. Rev\u00edsalo.`
+        ).catch(() => {});
         return ok();
       }
 
-      /* Puede llegar un pago de una cita a la que ya se le solto el
-         horario por no haber pagado a tiempo. El dinero entro, asi que
-         la cita revive; pero ese horario pudo habersele dado a alguien
-         mas, y eso lo tiene que ver la doctora, no el sistema. */
-      const revivida =
-        String(cita.estado || "") === "cancelada" ||
-        String(cita.pago_estado || "") === "vencido";
-
-      const marcado = await agenda
-        .sbPatch("citas_v2", `id=eq.${cita.id}`, {
-          pago_estado: "pagado",
-          pago_en: new Date().toISOString(),
-          pago_ref: refPago || cita.pago_ref || null,
-          /* ya pago: deja de ser un apartado con reloj */
-          estado:
-            cita.estado === "apartada" || revivida ? "pendiente" : cita.estado,
-          apartada_hasta: null,
-        })
-        .then(() => null)
-        .catch((e) => e);
-
-      /* Si la base rechaza el renglon completo, lo unico que de verdad
-         importa es que la cita quede marcada como pagada: se reintenta
-         con eso solo. Un pago que entro y no se marca es un paciente al
-         que se le vuelve a cobrar en la puerta. */
-      if (marcado) {
-        console.error("No pude marcar la cita como pagada:", marcado.message);
-        const otra = await agenda
-          .sbPatch("citas_v2", `id=eq.${cita.id}`, {
-            pago_estado: "pagado",
-            pago_en: new Date().toISOString(),
-          })
-          .then(() => null)
-          .catch((e) => e);
-
-        if (otra) {
-          await avisaALaDoctora(
-            `Entro un pago y no pude marcarlo\n\n` +
-              `${cita.nombre || "Paciente"} - ${agenda.fechaEnPalabras(cita.fecha)}\n` +
-              `$${monto} ${(d?.currency || "MXN").toUpperCase()} - ref ${refPago || "?"}\n\n` +
-              `La base no lo acepto: ${String(otra.message).slice(0, 200)}\n\n` +
-              `El dinero si entro. Marcala a mano.`
-          ).catch(() => {});
-        }
-      }
-
-      if (revivida) {
-        await avisaALaDoctora(
-          `\u26A0\uFE0F Pag\u00f3 tarde, revisa el horario\n\n` +
-            `${cita.nombre || "Paciente"}\n` +
-            `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}\n\n` +
-            `Ese horario ya se hab\u00eda liberado porque no pag\u00f3 a tiempo, y ahora s\u00ed entr\u00f3 el pago. ` +
-            `La cita volvi\u00f3 a quedar puesta, pero revisa que no se lo hayas dado a alguien m\u00e1s.`
-        ).catch(() => {});
-      }
-
-      /* y el dinero queda registrado, como cualquier otro cobro */
-      await agenda
-        .sbPost("pagos_v2", {
-          paciente_id: cita.paciente_id || null,
-          monto: monto || Number(cita.pago_monto) || 0,
-          moneda: (d?.currency || "MXN").toUpperCase(),
-          metodo: "Clip",
-          origen: "paciente",
-          concepto: `Anticipo de cita · ${agenda.fechaEnPalabras(cita.fecha)}`,
-          fecha: agenda.hoyISO(),
-          registrado_por: "clip-webhook",
-        })
-        .catch((e) => console.error("No pude registrar el pago:", e.message));
-
-      /* Y recién ahora se avisa. Antes de esto, un paciente pagaba su
-         liga y nadie se enteraba: ni él recibía confirmación ni a la
-         doctora le llegaba nada. La única señal era la pantalla del
-         navegador, que se cierra y ya. */
-      const cuanto = monto || Number(cita.pago_monto) || 0;
-      const divisa = (d?.currency || cita.pago_moneda || "MXN").toUpperCase();
-      const via = await confirmaAlPaciente(cita, {
-        pagado: true, monto: cuanto, moneda: divisa,
-      }).catch((e) => {
-        console.error("No pude confirmarle al paciente:", e.message);
-        return "no_se_pudo";
-      });
-      await correoAlPaciente(cita, { pagado: true, monto: cuanto, moneda: divisa });
-      await avisaCitaNueva(cita, { pagado: true, monto: cuanto, moneda: divisa, via });
-
+      await marcaPagada(cita, { monto, moneda: divisa, ref: refPago, de: "webhook" });
       return ok();
     }
 
