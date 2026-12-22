@@ -1,5 +1,5 @@
 import { SYSTEM_PROMPT } from "./conocimiento.mjs";
-import { tiposDeCita } from "./tipos.mjs";
+import { tiposDeCita, politicaDeCitas } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 
@@ -351,7 +351,9 @@ async function listaDePrecios(en) {
       : `cuesta ${total} y se aparta con ${money(t.anticipo, t.moneda)}; el resto en el consultorio`;
     return `- ${nom}: ${paga}. Dura ${t.duracion_min} minutos.${t.etiqueta ? ` (${t.etiqueta})` : ""}`;
   });
-  return `\n\n# Para qué se puede agendar (precios de hoy)\n${renglones.join("\n")}\nEstos son los precios buenos. No los conviertas ni los redondees: dilos como vienen.`;
+  const politica = await politicaDeCitas(en).catch(() => "");
+  return `\n\n# Para qué se puede agendar (precios de hoy)\n${renglones.join("\n")}\nEstos son los precios buenos. No los conviertas ni los redondees: dilos como vienen.` +
+    (politica ? `\n\n# Cambios y faltas\n${politica}\nSi preguntan qué pasa si no pueden venir o si les devuelven su dinero, contesta esto tal cual, sin suavizarlo ni endurecerlo.` : "");
 }
 
 export async function responder(chat) {

@@ -95,15 +95,25 @@ export function hora12(hhmm) {
 }
 const dinero = n => "$" + Number(n || 0).toLocaleString("es-MX");
 
+/* El logo va como imagen desde el sitio, no incrustado: así pesa nada
+   y se puede cambiar sin volver a tocar el código. El alt lleva el
+   nombre por si el correo bloquea imágenes, que muchos lo hacen. */
+const LOGO = process.env.URL_LOGO
+  || "https://consultorio-ig.netlify.app/logo-itzel-transparente.png";
+
 const MARCO = (titulo, cuerpo) => `
 <div style="font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;background:#F3EFEE;padding:28px 16px">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:18px;padding:26px 28px">
-    <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#9E5F59;font-weight:700">
-      Consultorio Dra. Itzel Gallegos</div>
-    <h1 style="font-size:21px;margin:8px 0 18px;color:#241F1E">${titulo}</h1>
+  <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:18px;padding:30px 28px 26px">
+    <div style="text-align:center;margin-bottom:4px">
+      <img src="${LOGO}" alt="Itzel Gallegos · Cirujana Dentista"
+           width="132" style="width:132px;max-width:52%;height:auto;display:inline-block">
+    </div>
+    <div style="width:46px;height:1px;background:#E3C9C5;margin:16px auto 20px"></div>
+    <h1 style="font-size:21px;margin:0 0 18px;color:#241F1E;text-align:center">${titulo}</h1>
     ${cuerpo}
-    <div style="margin-top:24px;padding-top:14px;border-top:1px solid #eee;font-size:12px;color:#857B79">
-      Calz. Defensores de Baja California 40, Buena Vista, Tijuana · (664) 763-91-46
+    <div style="margin-top:26px;padding-top:14px;border-top:1px solid #f0eceb;font-size:12px;color:#857B79;text-align:center;line-height:1.7">
+      Calz. Defensores de Baja California 40, Buena Vista · Tijuana<br>
+      WhatsApp (663) 118-03-76 · Llamadas (664) 763-91-46
     </div>
   </div>
 </div>`;
@@ -128,7 +138,7 @@ export function correoDeCita(esp, cita, paciente) {
    24 h está cerrada y depende de que la plantilla de Meta pegue. El
    correo no depende de nada de eso, y además le queda al paciente algo
    que puede volver a abrir el día de su cita para ver la dirección. */
-export function correoParaPaciente(cita, { pagado, monto, moneda, en } = {}) {
+export function correoParaPaciente(cita, { pagado, monto, moneda, en, politica } = {}) {
   const n = String(cita.nombre || "").split(" ")[0];
   const m = (moneda || "MXN").toUpperCase() === "USD" ? `US$${monto}` : `$${monto}`;
   const MAPA = "https://www.google.com/maps/dir/?api=1&destination=Calz.+Defensores+de+Baja+California+40%2C+Buena+Vista%2C+Tijuana%2C+B.C.";
@@ -165,7 +175,8 @@ export function correoParaPaciente(cita, { pagado, monto, moneda, en } = {}) {
       <tr><td style="padding:8px 0;color:#857B79">${t.donde}</td><td>Calz. Defensores de Baja California 40<br>Buena Vista, Tijuana</td></tr>
     </table>
     <p style="margin:18px 0 0"><a href="${MAPA}" style="color:#C98C86">${t.comoLlegar}</a></p>
-    <p style="font-size:13px;color:#857B79;margin:18px 0 0">${t.nota}</p>`;
+    <p style="font-size:13px;color:#857B79;margin:18px 0 0">${t.nota}</p>
+    ${politica ? `<p style="font-size:12.5px;color:#9b918f;margin:12px 0 0;line-height:1.65">${politica}</p>` : ""}`;
   return { asunto: t.asunto, html: MARCO(t.titulo, cuerpo) };
 }
 

@@ -26,6 +26,7 @@ import {
   leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta,
 } from "./comun.mjs";
 import { mandaCorreo, correoParaPaciente } from "./correos.mjs";
+import { politicaDeCitas } from "./tipos.mjs";
 
 const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
 const DRA = "Dra. Itzel Gallegos";
@@ -97,7 +98,12 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
   }
 
   const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
-  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en });
+  /* La política va en el WhatsApp solo cuando ya pagó: es el momento
+     en que el dinero ya cambió de manos y donde de verdad importa que
+     la haya leído. Antes de pagar la lee en la página. */
+  const politica = pagado ? await politicaDeCitas(en).catch(() => "") : "";
+  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en }) +
+    (politica ? `\n\n${politica}` : "");
 
   try {
     const chat = await leerChat(destino);
@@ -130,7 +136,8 @@ export async function correoAlPaciente(cita, opciones = {}) {
       const mapa = await agenda.idiomasPorTelefono();
       en = (mapa.get(agenda.diezDigitos(cita.telefono || "")) || "").startsWith("en");
     } catch {}
-    const { asunto, html } = correoParaPaciente(cita, { ...opciones, en });
+    const politica = await politicaDeCitas(en).catch(() => "");
+    const { asunto, html } = correoParaPaciente(cita, { ...opciones, en, politica });
     await mandaCorreo({ para, asunto, html });
     return true;
   } catch (e) {

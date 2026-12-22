@@ -45,6 +45,32 @@ const TIPOS_DE_RESPALDO = [
   { clave: "virtual", nombre: "Consulta virtual (15 min)", nombre_en: "Virtual consultation (15 min)", duracion_min: 15, precio_key: "precio_virtual", precio_def: 200 },
 ];
 
+/* ── la política de cambios y faltas ──────────────────────────────
+   Vivía escrita en la página y en ningún otro lado: ni los correos ni
+   Isabella la mencionaban, así que el paciente la leía una vez al
+   pagar y nunca más. Ahora sale de aquí y la usan los tres.
+
+   El texto vive en config_v2 para que se pueda cambiar sin tocar
+   código; lo de abajo es lo que dice si nadie lo ha cambiado.
+
+   Lo que decidió la doctora: el pago se respeta UNA vez si avisan
+   tarde, y se pierde si no avisan. No hay cuota extra por faltar
+   porque ya todos pagan por adelantado: el anticipo es la cuota. */
+const POLITICA_ES =
+  "El pago se abona al costo de tu visita. Puedes cambiar tu cita avisando con 24 horas de anticipación. " +
+  "Si avisas con menos de 24 horas, te respetamos lo pagado para una nueva cita, por única vez. " +
+  "Si no asistes y no avisas, el pago no se devuelve.";
+
+const POLITICA_EN =
+  "Your payment goes toward the cost of your visit. You can reschedule with 24 hours' notice. " +
+  "With less than 24 hours' notice we'll honor your payment for one new appointment, once only. " +
+  "If you don't show up and don't let us know, the payment isn't refunded.";
+
+export async function politicaDeCitas(en = false) {
+  const guardada = await config_(en ? "politica_en" : "politica_es", "");
+  return String(guardada || "").trim() || (en ? POLITICA_EN : POLITICA_ES);
+}
+
 export async function tiposDeCita(en = false) {
   let dela = [];
   try {

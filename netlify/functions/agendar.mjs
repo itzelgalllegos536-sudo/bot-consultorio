@@ -36,7 +36,7 @@ const json = (data, status = 200) =>
     headers: { "Content-Type": "application/json", ...CORS },
   });
 
-import { tiposDeCita, r2, config_ } from "./lib/tipos.mjs";
+import { tiposDeCita, politicaDeCitas, r2, config_ } from "./lib/tipos.mjs";
 
 
 /* ── ¿ya es paciente? ─────────────────────────────────────────────
@@ -85,8 +85,13 @@ export default async (req) => {
 
   try {
     /* ── qué se puede agendar ── */
-    if (accion === "tipos")
-      return json({ tipos: await tiposDeCita(a.en === true || a.en === "true") });
+    if (accion === "tipos") {
+      const en = a.en === true || a.en === "true";
+      /* La política viaja junto con los precios: la página la enseña
+         antes de cobrar, que es cuando legalmente importa. */
+      const [tipos, politica] = await Promise.all([tiposDeCita(en), politicaDeCitas(en)]);
+      return json({ tipos, politica });
+    }
 
     /* ── cómo va una cita ──────────────────────────────────────
        Para cuando el paciente vuelve de Clip. La página NO le cree a
