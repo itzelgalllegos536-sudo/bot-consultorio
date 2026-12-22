@@ -183,6 +183,27 @@ async function tiposDeCita(en = false) {
          el tipo no dice nada, manda el general de Configuración. */
       const pctTipo = t.anticipo_pct == null ? pct : Number(t.anticipo_pct);
 
+      /* ── el abono, en pesos o en porcentaje ──────────────────
+         Hay cobros que se piensan como monto, no como fracción: la
+         revisión con especialista cuesta $1,500 y se aparta con $500.
+         Eso en porcentaje es 33.33% y sale $499.95, que es justo el
+         medio peso chambón que ya se evitaba más abajo. Si el tipo
+         trae anticipo_fijo, ése manda; si no, se usa el porcentaje
+         como siempre.
+
+         En dólares el fijo se convierte al mismo tipo de cambio, para
+         que no haya que capturar dos abonos distintos y que uno se
+         quede viejo. */
+      const fijoMXN = t.anticipo_fijo == null ? null : Number(t.anticipo_fijo);
+      const fijoIdioma = fijoMXN == null || !(fijoMXN > 0)
+        ? null
+        : (en ? enDolares(fijoMXN, cambio) : r2(fijoMXN));
+      /* Nunca se cobra de abono más que el precio: si alguien pone un
+         fijo de 500 en algo de 300, se cobra el precio completo. */
+      const abono = fijoIdioma == null
+        ? Math.round((precioIdioma * pctTipo) / 100)
+        : Math.min(fijoIdioma, precioIdioma);
+
       out.push({
         clave: String(t.id),
         nombre: nom,
@@ -199,9 +220,7 @@ async function tiposDeCita(en = false) {
         precio: precioIdioma,
         /* Se redondea a unidades: la mitad de 599 da 299.5, y cobrarle
            medio peso a alguien se ve a chambón. */
-        anticipo: liga && montoLiga
-          ? montoLiga
-          : Math.round((precioIdioma * pctTipo) / 100),
+        anticipo: liga && montoLiga ? montoLiga : abono,
         anticipo_pct: pctTipo,
         moneda: liga && montoLiga ? moneda : monedaIdioma,
         liga: liga || null,
