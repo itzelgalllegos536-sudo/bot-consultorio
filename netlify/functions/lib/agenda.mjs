@@ -557,8 +557,20 @@ export async function porDia({ porDia = 2, maxDias = 8, ...args } = {}) {
 export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel" }) {
   const { reglas, bloqueos } = await cargar();
   const t = min(hora);
-  if (diaSemana(fecha) === 0) return false;
-  if (t < min(reglas.hora_ini) || t + duracion > min(reglas.hora_fin)) return false;
+
+  /* El horario del DIA, no uno global. El sabado abre y cierra a otra
+     hora y da su ultima cita a las 2, y esto no lo miraba: usaba
+     hora_ini y hora_fin de entre semana. Resultado: el calendario
+     ofrecia las 8:00 del sabado -que son validas- y al apartarlas esta
+     comprobacion las rechazaba, y el paciente leia "ese horario ya se
+     ocupo" sobre un horario que estaba libre.
+
+     Las dos vistas tienen que medir con la misma regla o el calendario
+     promete cosas que el apartado no cumple. */
+  const horario = horarioDe(fecha, reglas);
+  if (!horario) return false;                        // domingo
+  if (t < horario.abre || t + duracion > horario.cierra) return false;
+  if (horario.ultima != null && t > horario.ultima) return false;
   if (chocaConBloqueo(bloqueos, fecha, t, t + duracion, doctora)) return false;
   const delDia = await sbGet(
     "citas_v2",
