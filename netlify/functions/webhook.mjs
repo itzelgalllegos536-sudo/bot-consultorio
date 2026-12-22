@@ -362,6 +362,29 @@ async function atenderMensaje(msg, nombre) {
     const paraLaDoctora = avisos.filter((x) =>
       x.tipo === "hablar_con_doctora" || x.tipo === "urgente" ||
       x.tipo === "no_se" || x.tipo === "hoy_mismo");
+
+    /* ── el reenvío de cada plática ──────────────────────────────
+       La doctora no puede abrir WhatsApp con este número —uno en la
+       API de Meta deja de funcionar en la app—, así que sin esto se
+       entera de las conversaciones solo si entra al portal. Pidió
+       expresamente que le llegue TODO, no nada más lo urgente.
+
+       Va compacto y en un solo mensaje: lo que dijo la persona y lo
+       que contestó Isabella. No se manda cuando ya va a salir un
+       aviso más grande por lo mismo, para no mandarle dos por un
+       mensaje. */
+    if (!paraLaDoctora.length && respuesta) {
+      const quien = chat.nombre ? `${chat.nombre} (+${waId})` : `+${waId}`;
+      await avisaADoctora(
+        `💬 ${quien}
+
+` +
+        `Dijo: "${String(texto || "").trim().slice(0, 300)}"
+
+` +
+        `Isabella: "${String(respuesta).trim().slice(0, 400)}"`
+      );
+    }
     if (paraLaDoctora.length) {
       chat.pausado = true;
       const urge = paraLaDoctora.some((x) => x.tipo === "urgente");

@@ -1,0 +1,162 @@
+/* ═══════════════════════════════════════════════════════════════════
+   SEGUIMIENTO
+
+   Corre cada 15 minutos y persigue las dos cosas que se caen solas:
+
+   1 · APARTÓ Y NO PAGÓ. El horario se guarda un rato mientras paga. Si
+       se le pasa, hoy no pasaba nada: el lugar se quedaba ocupado y
+       nadie se enteraba. Ahora se le insiste por correo con su liga
+       —por WhatsApp no se puede, porque nunca nos ha escrito y la
+       ventana de 24 h está cerrada— y a la doctora le llega la liga
+       para mandársela ella si quiere.
+
+   2 · PREGUNTÓ Y NO RESERVÓ. Llega alguien nuevo, pregunta por una
+       limpieza, Isabella le contesta… y ahí muere. La doctora se
+       entera del "hola" pero nunca de cómo acabó. A las 3 horas, si
+       esa persona no tiene cita, le llega el cierre: quién era, qué
+       preguntó y que no reservó.
+
+   Variables en Netlify: SB_URL, SB_KEY, WA_PHONE_ID, WA_TOKEN,
+   WA_AVISOS.
+   ═══════════════════════════════════════════════════════════════════ */
+
+import * as agenda from "./lib/agenda.mjs";
+import { listarChats, guardarChat } from "./lib/comun.mjs";
+import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
+import { mandaCorreo } from "./lib/correos.mjs";
+
+export const config = { schedule: "*/15 * * * *" };
+
+const MIN = 60 * 1000;
+const HORA = 60 * MIN;
+/* Cuánto se le da a alguien para pagar antes de insistirle. Menos de
+   esto es encimársele mientras todavía tiene el checkout abierto. */
+const ANTES_DE_INSISTIR = 20 * MIN;
+/* Y cuánto se espera para dar por cerrada una plática sin cita. */
+const PARA_DARLO_POR_IDO = 3 * HORA;
+
+const dinero = (n, m) => ((m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`);
+
+/* ── 1 · apartó y no pagó ────────────────────────────────────────── */
+
+async function sinPagar() {
+  let citas = [];
+  try {
+    citas = await agenda.sbGet(
+      "citas_v2",
+      "pago_requerido=is.true&pago_estado=in.(pendiente,por_enviar)&estado=eq.apartada" +
+        "&select=id,nombre,telefono,email,fecha,hora,tratamiento,pago_monto,pago_moneda,pago_liga,created_at,aviso_pago_en"
+    );
+  } catch (e) {
+    console.error("No pude leer las citas sin pagar:", e.message);
+    return 0;
+  }
+
+  let hechos = 0;
+  for (const c of citas) {
+    const naci0 = Date.parse(c.created_at || "") || 0;
+    if (!naci0 || Date.now() - naci0 < ANTES_DE_INSISTIR) continue;
+    if (c.aviso_pago_en) continue;              // ya se le insistió
+
+    const cuando = `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`;
+    const monto = dinero(c.pago_monto, c.pago_moneda);
+
+    /* al paciente, por correo: es el único canal que sí tenemos */
+    let porCorreo = false;
+    const para = String(c.email || "").trim();
+    if (para.includes("@") && c.pago_liga) {
+      try {
+        await mandaCorreo({
+          para,
+          asunto: `Tu cita del ${agenda.fechaEnPalabras(c.fecha)} sigue apartada`,
+          html:
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Hola ${String(c.nombre || "").split(" ")[0]},</p>` +
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Tu horario del <b>${cuando}</b> sigue guardado, pero todavía no entra el pago de ${monto}. ` +
+            `En cuanto lo completes, tu cita queda confirmada.</p>` +
+            `<p style="font-family:system-ui;font-size:15px"><a href="${c.pago_liga}" style="color:#C98C86">Completar el pago de ${monto}</a></p>` +
+            `<p style="font-family:system-ui;font-size:13px;color:#857B79">Si ya no te queda ese horario, contéstanos y te buscamos otro.</p>`,
+        });
+        porCorreo = true;
+      } catch (e) {
+        console.error("No pude mandar el correo de pago:", e.message);
+      }
+    }
+
+    await avisaALaDoctora(
+      `⏳ Apartó y no ha pagado\n\n${c.nombre || "Sin nombre"}\n${c.telefono || "sin teléfono"}\n${cuando}` +
+        (c.tratamiento ? `\n${c.tratamiento}` : "") +
+        `\nFalta ${monto}` +
+        (porCorreo ? `\n\nYa le insistí por correo.` : `\n\nNo tiene correo, así que no le pude insistir.`) +
+        (c.pago_liga ? `\n\nSu liga:\n${c.pago_liga}` : `\n\nNo alcanzó a generarse la liga.`)
+    );
+
+    await agenda
+      .sbPatch("citas_v2", `id=eq.${c.id}`, { aviso_pago_en: new Date().toISOString() })
+      .catch((e) => console.error("No pude marcar el aviso:", e.message));
+    hechos++;
+  }
+  return hechos;
+}
+
+/* ── 2 · preguntó y no reservó ───────────────────────────────────── */
+
+const primeraDelPaciente = (chat) =>
+  (chat?.mensajes || []).find((m) => m && m.de !== "isabella" && m.texto)?.texto || "";
+
+async function sinReservar() {
+  let chats = [];
+  try {
+    chats = await listarChats();
+  } catch (e) {
+    console.error("No pude leer los chats:", e.message);
+    return 0;
+  }
+
+  let hechos = 0;
+  for (const chat of chats) {
+    if (!chat?.avisoNuevoEnviado || chat.cierreAvisado) continue;
+    if (Date.now() - Number(chat.avisoNuevoEnviado) < PARA_DARLO_POR_IDO) continue;
+
+    /* ¿acabó agendando? */
+    const diez = agenda.diezDigitos(chat.wa_id || "");
+    let tiene = false;
+    if (diez.length >= 10) {
+      try {
+        const hay = await agenda.sbGet(
+          "citas_v2",
+          `telefono=ilike.*${diez}*&select=id&limit=1`
+        );
+        tiene = hay.length > 0;
+      } catch (e) {
+        /* si no se puede comprobar, mejor no decir nada hoy y
+           reintentar en la siguiente vuelta */
+        console.error("No pude revisar si tiene cita:", e.message);
+        continue;
+      }
+    }
+
+    if (!tiene) {
+      const pregunto = String(primeraDelPaciente(chat)).trim().slice(0, 160);
+      await avisaALaDoctora(
+        `🙈 Preguntó y no reservó\n\n${chat.nombre || "+" + chat.wa_id}\n+${chat.wa_id}` +
+          (pregunto ? `\n\nPreguntó: "${pregunto}"` : "") +
+          `\n\nYa pasaron 3 horas y no agendó. Si quieres, escríbele tú.`
+      );
+      hechos++;
+    }
+
+    chat.cierreAvisado = Date.now();
+    await guardarChat(chat).catch(() => {});
+  }
+  return hechos;
+}
+
+export default async () => {
+  try {
+    const [pagos, idos] = await Promise.all([sinPagar(), sinReservar()]);
+    return Response.json({ hecho: true, sin_pagar: pagos, sin_reservar: idos });
+  } catch (e) {
+    console.error("El seguimiento falló:", e.message);
+    return Response.json({ hecho: false, error: e.message }, { status: 500 });
+  }
+};

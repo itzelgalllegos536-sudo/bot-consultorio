@@ -10,7 +10,7 @@
    para que conteste: es para que sepa que hay movimiento, o que no lo
    hay, que también es información.
 
-   Corre a las 8 de la noche de Tijuana. Si no pasó NADA en todo el
+   Corre a las 9 de la noche de Tijuana. Si no pasó NADA en todo el
    día, igual avisa: un silencio que no se explica se siente como que
    el sistema se cayó, y ese silencio es justo el que hay que poder
    distinguir de "hoy nadie escribió".
@@ -23,7 +23,7 @@ import * as agenda from "./lib/agenda.mjs";
 import { listarChats } from "./lib/comun.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
-export const config = { schedule: "0 4 * * *" }; // 8 pm Tijuana
+export const config = { schedule: "0 5 * * *" }; // 9 pm Tijuana
 
 const DIA = 24 * 60 * 60 * 1000;
 const dinero = (n, m) => ((m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`);
