@@ -79,7 +79,12 @@ async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
   for (const nombre of cuales) {
     for (const idioma of idiomas) {
       try {
-        await enviarPlantilla(destino, nombre, params, idioma);
+        /* El quinto dato es el encabezado. La plantilla de cita
+           agendada lleva variable en el TITULO -"Cita agendada con la
+           {{1}}"- ademas de las del cuerpo, y sin el Meta rechaza el
+           mensaje entero. enviarPlantilla prueba con y sin el, asi que
+           mandarlo aqui no estorba a las plantillas que no lo llevan. */
+        await enviarPlantilla(destino, nombre, params, idioma, DRA);
         return true;
       } catch (e) {
         ultimoMotivo = `${nombre} (${idioma}): ${String(e.message || e).slice(0, 160)}`;
@@ -144,7 +149,15 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
      Mejor que no salga nada -el correo lleva la confirmacion
      completa- que mandar el mensaje equivocado. */
   const primerNombre = String(cita.nombre || "").split(" ")[0];
-  const cuales = pagado ? SOLO_CONFIRMA : PLANTILLAS;
+  /* Siempre la de cita agendada, pague o no. Antes, cuando no habia
+     pagado, se permitia caer a la del recordatorio -"tienes cita en 2
+     dias, confirma o reagenda"- y eso le llegaba al paciente en el
+     momento de agendar: le pide confirmar una cita que puede ser de la
+     proxima semana y arranca el flujo de confirmacion dias antes de
+     tiempo. Esa plantilla es del trabajo de las 48 horas, no de aqui.
+     Si la de cita agendada no esta puesta, mejor que no salga nada por
+     WhatsApp: el correo lleva la confirmacion completa. */
+  const cuales = SOLO_CONFIRMA;
   const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en, cuales);
   if (fue) return "plantilla";
   return `no_se_pudo:${ultimoMotivo || "sin motivo"}`;
