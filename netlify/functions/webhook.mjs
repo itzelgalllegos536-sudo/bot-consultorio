@@ -11,6 +11,7 @@ import {
 import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
 import * as agenda from "./lib/agenda.mjs";
+import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
 export const config = { path: "/webhook" };
@@ -24,16 +25,11 @@ const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
    —porque la ventana de 24 horas de Meta está cerrada, por ejemplo—
    se apunta en el log y la vida sigue. El aviso también queda en la
    bandeja del portal, así que no se pierde. */
-async function avisaADoctora(texto) {
-  if (!WA_AVISOS) return false;
-  try {
-    await enviarTexto(WA_AVISOS, texto);
-    return true;
-  } catch (e) {
-    console.error("No le llegó el aviso a la doctora:", e.message);
-    return false;
-  }
-}
+/* Era una copia que solo intentaba WhatsApp, y cuando Meta la rebotaba
+   —porque la doctora no le había escrito en 24 h— el aviso se perdía
+   sin que nadie lo supiera. Ahora usa la compartida, que cae al correo
+   cuando el WhatsApp no se puede. */
+const avisaADoctora = (texto) => avisaALaDoctora(texto);
 
 export default async (req, context) => {
   const url = new URL(req.url);

@@ -139,14 +139,48 @@ export async function correoAlPaciente(cita, opciones = {}) {
   }
 }
 
-/** Un WhatsApp a la doctora. Nunca truena. */
+/* ── avisarle a la doctora, por donde se pueda ────────────────────
+   WhatsApp no deja que un número de empresa le escriba a alguien que
+   no ha escrito en las últimas 24 horas. Como ella casi no le escribe
+   a Isabella —habla con los pacientes desde otro teléfono—, esa
+   ventana se cierra sola y Meta rebota los avisos. Pasaba en silencio:
+   el sistema creía que avisó y ella no recibía nada.
+
+   Por eso el correo. No depende de ninguna ventana, y es el único
+   canal que siempre va a llegar. El WhatsApp se intenta primero
+   porque es donde lo va a ver al momento; el correo entra cuando el
+   WhatsApp no se pudo. */
+const CORREO_AVISOS = process.env.CORREO_AVISOS || "itzelgalllegos536@gmail.com";
+
 export async function avisaALaDoctora(texto) {
-  if (!WA_AVISOS) return false;
+  let porWhats = false;
+  if (WA_AVISOS) {
+    try {
+      await enviarTexto(WA_AVISOS, texto);
+      porWhats = true;
+    } catch (e) {
+      console.error("No pude avisarle por WhatsApp:", e.message);
+    }
+  }
+  if (porWhats) return true;
+
   try {
-    await enviarTexto(WA_AVISOS, texto);
+    const { mandaCorreo } = await import("./correos.mjs");
+    const titulo = String(texto).split("\n")[0].slice(0, 80);
+    await mandaCorreo({
+      para: CORREO_AVISOS,
+      asunto: titulo,
+      html:
+        `<pre style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;` +
+        `color:#241F1E;white-space:pre-wrap;margin:0">${String(texto)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>` +
+        `<p style="font-family:system-ui;font-size:12.5px;color:#857B79;margin-top:22px">` +
+        `Te llegó por correo porque WhatsApp no dejó mandártelo: no le has escrito a Isabella ` +
+        `en las últimas 24 horas. Mándale cualquier mensaje y vuelven a llegarte por ahí.</p>`,
+    });
     return true;
   } catch (e) {
-    console.error("No pude avisarle a la doctora:", e.message);
+    console.error("Tampoco pude avisarle por correo:", e.message);
     return false;
   }
 }
