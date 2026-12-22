@@ -83,8 +83,15 @@ function avisoCancelada(nombre, cuando, en) {
 /* ─────────── mandar, por donde se pueda ───────────
    Devuelve 'texto' | 'plantilla' | 'no_se_pudo' */
 
-async function avisar(waId, texto, cual, parametrosPlantilla, en = false) {
+async function avisar(waId, texto, cual, parametrosPlantilla, en = false, cita = null) {
   const chat = await leerChat(waId);
+  /* De cual cita salio este aviso. Sin esto, cuando el paciente le pica a
+     "Confirmo" o a "Reagendar" nadie sabe a que cita le dijo que si, y con
+     varias citas apartadas se pone a adivinar. El mensaje ya traia la fecha
+     y la hora: lo unico que faltaba era anotarlo de este lado. */
+  if (cita?.id) {
+    chat.citaDelAviso = { id: cita.id, fecha: cita.fecha, hora: cita.hora, ts: Date.now() };
+  }
   if (ventanaAbierta(chat)) {
     await enviarTexto(waId, texto);
     chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
@@ -160,7 +167,7 @@ export default async (req) => {
         if (!cita.recordatorio_48_en && faltan <= h1 && faltan > h1 - 4) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
           const via = await avisar(destino, primerAviso(cita.nombre, cuando, limite, en), "primero",
-            [String(cita.nombre || "").split(" ")[0], cuando], en);
+            [String(cita.nombre || "").split(" ")[0], cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
@@ -178,7 +185,7 @@ export default async (req) => {
         if (cita.estado === "pendiente" && !cita.recordatorio_24_en && faltan <= h2 && !yaVencio) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
           const via = await avisar(destino, segundoAviso(cita.nombre, cuando, limite, en), "segundo",
-            [String(cita.nombre || "").split(" ")[0], cuando], en);
+            [String(cita.nombre || "").split(" ")[0], cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,

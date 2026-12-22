@@ -354,35 +354,63 @@ async function atenderMensaje(msg, nombre) {
      Esto es mecanico y se resuelve con la agenda: la cita que sigue,
      que es para la que salio el recordatorio. Si no hay ninguna, se
      deja pasar al modelo, que para eso sirve. */
-  if (deBoton && /confirm/i.test(String(texto || ""))) {
+  if (deBoton) {
     try {
-      const diez = agenda.diezDigitos(waId);
-      const hoy = agenda.hoyISO();
-      const suyas = await agenda.sbGet(
-        "citas_v2",
-        `telefono=ilike.*${diez}*&estado=eq.pendiente&fecha=gte.${hoy}` +
-          `&order=fecha.asc,hora.asc&limit=1`
-      );
-      const cita = suyas[0];
+      /* De cual cita salio el boton. El recordatorio lo anota al mandarse,
+         asi que no hay nada que adivinar: es ESA cita y no la que sigue.
+         Si no hay anotacion -un boton viejo, o un chat que nunca recibio
+         recordatorio-, se cae a la cita mas proxima que siga pendiente. */
+      let cita = null;
+      const anotada = chat.citaDelAviso;
+      if (anotada?.id) {
+        const [c] = await agenda.sbGet("citas_v2", `id=eq.${anotada.id}&limit=1`);
+        if (c && c.estado !== "cancelada") cita = c;
+      }
+      if (!cita) {
+        const diez = agenda.diezDigitos(waId);
+        const hoy = agenda.hoyISO();
+        const suyas = await agenda.sbGet(
+          "citas_v2",
+          `telefono=ilike.*${diez}*&estado=eq.pendiente&fecha=gte.${hoy}` +
+            `&order=fecha.asc,hora.asc&limit=1`
+        );
+        cita = suyas[0] || null;
+      }
+
       if (cita) {
-        await agenda.confirmar(cita.id);
         const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
-        const gracias =
-          `Listo, tu cita del ${cuando} queda confirmada. ` +
-          `Ahi te esperamos. Si algo cambia, escribeme por aqui.`;
-        await enviarTexto(waId, gracias);
-        chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
-        await guardarChat(chat);
-        await avisaADoctora(
-          `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
-            (cita.tratamiento ? `\n${cita.tratamiento}` : "")
-        ).catch(() => {});
-        return;
+
+        /* "Confirmo" es mecanico: se ejecuta y se contesta. El modelo no
+           tiene nada que pensar aqui. */
+        if (/confirm/i.test(String(texto || ""))) {
+          if (cita.estado !== "confirmada") await agenda.confirmar(cita.id);
+          const gracias =
+            `Listo, tu cita del ${cuando} queda confirmada. ` +
+            `Ahi te esperamos. Si algo cambia, escribeme por aqui.`;
+          await enviarTexto(waId, gracias);
+          chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
+          await guardarChat(chat);
+          await avisaADoctora(
+            `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
+              (cita.tratamiento ? `\n${cita.tratamiento}` : "")
+          ).catch(() => {});
+          return;
+        }
+
+        /* "Reagendar" si necesita al modelo -hay que buscarle horarios y
+           ponerse de acuerdo-, pero no tiene por que preguntarle cual cita:
+           se la decimos, y de paso se lo decimos en sus propias palabras
+           para que no se ponga a listarle todas las que tiene. */
+        if (/reagend|cambiar|mover/i.test(String(texto || ""))) {
+          texto =
+            `[Le pico al boton "Reagendar" del recordatorio de su cita del ${cuando} ` +
+            `(id ${cita.id}). Quiere mover ESA cita y ninguna otra: no le preguntes cual ` +
+            `es ni le enumeres sus otras citas. Ofrecele horarios para cambiarla.]`;
+        }
       }
     } catch (e) {
-      /* Si algo falla aqui, que siga por el camino de siempre: el
-         modelo le contesta y la doctora se entera. */
-      console.error("No pude confirmar desde el boton:", e.message);
+      /* Si algo falla aqui, que siga por el camino de siempre. */
+      console.error("No pude atender el boton:", e.message);
     }
   }
 
