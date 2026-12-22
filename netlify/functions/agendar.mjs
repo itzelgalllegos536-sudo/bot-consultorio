@@ -117,6 +117,31 @@ export default async (req) => {
       let c = filas[0];
       if (!c) return json({ error: "No encuentro esa cita." }, 404);
 
+      /* Modo de revision: dice que contesto Clip sobre ese cobro, sin
+         sacar ni un dato del paciente ni de las llaves. Existe porque
+         desde afuera "no se marco" se ve igual que "Clip dice que no
+         entro", y eso no se puede depurar a ciegas. */
+      if (a.diag) {
+        if (!c.pago_ref) return json({ diag: true, sin_referencia: true });
+        const { estadoDeClip } = await import("./lib/clip.mjs");
+        const real = await estadoDeClip(c.pago_ref);
+        return json({
+          diag: true,
+          pago_estado_en_base: c.pago_estado || null,
+          clip: real
+            ? {
+                http: real.http ?? null,
+                sin_clave: Boolean(real.sinClave),
+                estado: real.estado || null,
+                pagado: real.pagado,
+                monto: real.monto,
+                error: real.error ? String(real.error).slice(0, 200) : null,
+                campos: real.crudo ? Object.keys(real.crudo).slice(0, 25) : null,
+              }
+            : null,
+        });
+      }
+
       /* ── preguntarle a Clip, no al link de regreso ──────────────
          El paciente vuelve de pagar con un "?pago=ok" en la URL que
          cualquiera podria teclear, y el aviso de Clip puede tardar o

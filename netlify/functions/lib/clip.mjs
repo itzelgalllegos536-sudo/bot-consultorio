@@ -115,7 +115,8 @@ const PAGADO = /^(COMPLETED|APPROVED|PAID|SUCCESS|SUCCEEDED)$/i;
 async function estadoDeClip(paymentRequestId) {
   const key = claveDeClip();
   const id = String(paymentRequestId || "").trim();
-  if (!key || !id) return null;
+  if (!key) return { pagado: false, sinClave: true, estado: "", monto: 0, moneda: "MXN" };
+  if (!id) return null;
   try {
     const r = await fetch(`https://api.payclip.com/v2/checkout/${encodeURIComponent(id)}`, {
       headers: {
@@ -124,8 +125,9 @@ async function estadoDeClip(paymentRequestId) {
       },
     });
     if (!r.ok) {
-      console.error("Clip no quiso decirme el estado:", r.status, (await r.text()).slice(0, 300));
-      return null;
+      const texto = (await r.text()).slice(0, 300);
+      console.error("Clip no quiso decirme el estado:", r.status, texto);
+      return { pagado: false, http: r.status, error: texto, estado: "", monto: 0, moneda: "MXN", crudo: null };
     }
     const d = await r.json();
     /* Clip no siempre nombra igual los campos segun el endpoint, asi
@@ -136,6 +138,7 @@ async function estadoDeClip(paymentRequestId) {
     const monto = Number(d?.amount ?? d?.total ?? d?.paid_amount ?? 0) || 0;
     return {
       pagado: PAGADO.test(estado),
+      http: r.status,
       estado,
       monto,
       moneda: String(d?.currency || "MXN").toUpperCase(),
