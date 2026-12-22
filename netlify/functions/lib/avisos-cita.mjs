@@ -67,14 +67,22 @@ function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en }) {
     : `Hola ${n}, tu cita con la ${DRA} quedó agendada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`;
 }
 
+/* Por que no se pudo mandar la ultima plantilla. Se guarda para que
+   el aviso a la doctora diga el motivo y no solo "no pego": sin el
+   motivo, una plantilla que falla se ve igual que una que no existe,
+   y no hay manera de saber que arreglar. */
+let ultimoMotivo = null;
+
 async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
   const idiomas = en ? [...new Set([IDIOMA_EN, "en", "en_US"])] : idiomasDe(IDIOMA);
+  ultimoMotivo = cuales.length ? null : "no hay plantilla configurada";
   for (const nombre of cuales) {
     for (const idioma of idiomas) {
       try {
         await enviarPlantilla(destino, nombre, params, idioma);
         return true;
       } catch (e) {
+        ultimoMotivo = `${nombre} (${idioma}): ${String(e.message || e).slice(0, 160)}`;
         /* nombre o idioma que no existe: se sigue probando. Cualquier
            otra cosa (token, número, límite de Meta) no se arregla
            probando más, así que se corta. */
@@ -139,7 +147,7 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
   const cuales = pagado ? SOLO_CONFIRMA : PLANTILLAS;
   const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en, cuales);
   if (fue) return "plantilla";
-  return pagado && !SOLO_CONFIRMA.length ? "sin_plantilla" : "no_se_pudo";
+  return `no_se_pudo:${ultimoMotivo || "sin motivo"}`;
 }
 
 /* El correo va además del WhatsApp, no en su lugar. El WhatsApp puede
@@ -215,14 +223,16 @@ export async function avisaALaDoctora(texto) {
 export async function avisaCitaNueva(cita, { pagado, monto, moneda, via }) {
   const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
   const cabeza = pagado ? "💳 Cita pagada" : "🗓️ Cita nueva (falta el pago)";
-  const avisado =
-    via === "sin_plantilla"
-      ? "\n\n📧 Le mandé el correo con su confirmación. Por WhatsApp no salió: falta poner WA_TEMPLATE_CONFIRMA en Netlify con el nombre de tu plantilla de cita confirmada."
-      : via === "no_se_pudo"
-        ? "\n\n⚠️ No pude mandarle la confirmación: no nos ha escrito y la plantilla de Meta no pegó. Escríbele tú."
-        : via
-          ? "\n\nYa le confirmé por WhatsApp."
-          : "";
+  const porQue = String(via || "").startsWith("no_se_pudo:")
+    ? String(via).slice("no_se_pudo:".length)
+    : null;
+  const avisado = porQue
+    ? `\n\n⚠️ No le llegó por WhatsApp. Le mandé el correo con su confirmación; si quieres que le llegue por WhatsApp, escríbele tú.\n\nMeta dijo:\n${porQue}`
+    : via === "no_se_pudo"
+      ? "\n\n⚠️ No pude mandarle la confirmación: no nos ha escrito y la plantilla de Meta no pegó. Escríbele tú."
+      : via
+        ? "\n\nYa le confirmé por WhatsApp."
+        : "";
   return avisaALaDoctora(
     `${cabeza}\n\n${cita.nombre || "Sin nombre"}\n${cita.telefono || "sin teléfono"}\n${cuando}` +
       (cita.tratamiento ? `\n${cita.tratamiento}` : "") +
