@@ -38,6 +38,10 @@ const PLANTILLAS = [
   process.env.WA_TEMPLATE_RECORDATORIO,
 ].filter(Boolean);
 
+/* Para el momento de pagar: solo la de cita confirmada, sin caerse a
+   la del recordatorio, que dice otra cosa. */
+const SOLO_CONFIRMA = [process.env.WA_TEMPLATE_CONFIRMA].filter(Boolean);
+
 const IDIOMA = process.env.WA_TEMPLATE_IDIOMA || "es_MX";
 const IDIOMA_EN = process.env.WA_TEMPLATE_IDIOMA_EN || "en_US";
 const idiomasDe = (base) => [...new Set([base, "es", "es_MX", "es_ES"])];
@@ -63,9 +67,9 @@ function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en }) {
     : `Hola ${n}, tu cita con la ${DRA} quedó agendada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`;
 }
 
-async function plantillaComoSea(destino, params, en) {
+async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
   const idiomas = en ? [...new Set([IDIOMA_EN, "en", "en_US"])] : idiomasDe(IDIOMA);
-  for (const nombre of PLANTILLAS) {
+  for (const nombre of cuales) {
     for (const idioma of idiomas) {
       try {
         await enviarPlantilla(destino, nombre, params, idioma);
@@ -118,9 +122,24 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
     console.error("No pude leer el chat:", e.message);
   }
 
+  /* ── la plantilla correcta para este momento ───────────────────
+     WhatsApp no deja texto libre a quien no nos ha escrito en 24
+     horas: solo plantillas aprobadas por Meta.
+
+     Cuando ya pago, la que va es la de cita confirmada, y SOLO esa.
+     Antes se caia a la del recordatorio si la primera no estaba
+     puesta, y eso le mandaba al paciente "tienes cita en 2 dias,
+     confirma o reagenda" en el momento de pagar: no confirma el
+     pago, le pide confirmar una cita que puede ser de la proxima
+     semana, y arranca el flujo de confirmacion dias antes de tiempo.
+
+     Mejor que no salga nada -el correo lleva la confirmacion
+     completa- que mandar el mensaje equivocado. */
   const primerNombre = String(cita.nombre || "").split(" ")[0];
-  const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en);
-  return fue ? "plantilla" : "no_se_pudo";
+  const cuales = pagado ? SOLO_CONFIRMA : PLANTILLAS;
+  const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en, cuales);
+  if (fue) return "plantilla";
+  return pagado && !SOLO_CONFIRMA.length ? "sin_plantilla" : "no_se_pudo";
 }
 
 /* El correo va además del WhatsApp, no en su lugar. El WhatsApp puede
@@ -197,11 +216,13 @@ export async function avisaCitaNueva(cita, { pagado, monto, moneda, via }) {
   const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
   const cabeza = pagado ? "💳 Cita pagada" : "🗓️ Cita nueva (falta el pago)";
   const avisado =
-    via === "no_se_pudo"
-      ? "\n\n⚠️ No pude mandarle la confirmación: no nos ha escrito y la plantilla de Meta no pegó. Escríbele tú."
-      : via
-        ? "\n\nYa le confirmé por WhatsApp."
-        : "";
+    via === "sin_plantilla"
+      ? "\n\n📧 Le mandé el correo con su confirmación. Por WhatsApp no salió: falta poner WA_TEMPLATE_CONFIRMA en Netlify con el nombre de tu plantilla de cita confirmada."
+      : via === "no_se_pudo"
+        ? "\n\n⚠️ No pude mandarle la confirmación: no nos ha escrito y la plantilla de Meta no pegó. Escríbele tú."
+        : via
+          ? "\n\nYa le confirmé por WhatsApp."
+          : "";
   return avisaALaDoctora(
     `${cabeza}\n\n${cita.nombre || "Sin nombre"}\n${cita.telefono || "sin teléfono"}\n${cuando}` +
       (cita.tratamiento ? `\n${cita.tratamiento}` : "") +
