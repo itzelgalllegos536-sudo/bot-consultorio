@@ -79,21 +79,43 @@ export async function enviarTexto(to, body) {
    parametros, se reintenta sin la doctora. Asi el bot funciona antes
    y despues de la aprobacion, sin tener que cuadrar el deploy con la
    revision de Meta. */
-export async function enviarPlantilla(to, plantilla, parametros = [], idioma = "es_MX") {
-  try {
-    return await mandaPlantilla(to, plantilla, parametros, idioma);
-  } catch (e) {
-    const falloDeParametros =
-      /132000|number of parameters|param(eter)?s? (do(es)? not match|mismatch)/i.test(e.message || "");
-    if (falloDeParametros && parametros.length === 3) {
-      console.warn("La plantilla todavia espera dos variables; va sin la doctora.");
-      return await mandaPlantilla(to, plantilla, [parametros[0], parametros[2]], idioma);
-    }
-    throw e;
+/* ── por que esto prueba varias formas ──────────────────────────
+   Una plantilla de Meta puede llevar variables en el ENCABEZADO
+   ademas de en el cuerpo, y entonces hay que mandar los dos: si falta
+   el encabezado, Meta rechaza el mensaje entero. La de cita agendada
+   es asi -su titulo dice "Cita agendada con la {{1}}"- y el codigo
+   mandaba solo el cuerpo, asi que no salia ninguna confirmacion y el
+   aviso decia nada mas "la plantilla no pego".
+
+   Desde aqui no se sabe que forma tiene cada plantilla, y preguntarle
+   a Meta por cada mensaje seria una llamada de mas. Asi que se
+   intentan las formas posibles, de la mas completa a la mas simple, y
+   se queda con la primera que pegue. */
+export async function enviarPlantilla(to, plantilla, parametros = [], idioma = "es_MX", encabezado = null) {
+  const cuerpos = parametros.length === 3
+    ? [parametros, [parametros[0], parametros[2]]]   // con doctora y sin ella
+    : [parametros];
+  const formas = [];
+  for (const cuerpo of cuerpos) {
+    if (encabezado) formas.push({ cuerpo, encabezado });
+    formas.push({ cuerpo, encabezado: null });
   }
+
+  let ultimo = null;
+  for (const f of formas) {
+    try {
+      return await mandaPlantilla(to, plantilla, f.cuerpo, idioma, f.encabezado);
+    } catch (e) {
+      ultimo = e;
+      /* Si el nombre o el idioma no existen, probar otra forma del
+         mismo mensaje no va a servir de nada. */
+      if (/132001|does not exist|no existe/i.test(String(e.message || ""))) throw e;
+    }
+  }
+  throw ultimo;
 }
 
-async function mandaPlantilla(to, plantilla, parametros = [], idioma = "es_MX") {
+async function mandaPlantilla(to, plantilla, parametros = [], idioma = "es_MX", encabezado = null) {
   const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
     method: "POST",
     headers: {
@@ -107,9 +129,14 @@ async function mandaPlantilla(to, plantilla, parametros = [], idioma = "es_MX") 
       template: {
         name: plantilla,
         language: { code: idioma },
-        components: parametros.length
-          ? [{ type: "body", parameters: parametros.map((t) => ({ type: "text", text: String(t) })) }]
-          : [],
+        components: [
+          ...(encabezado
+            ? [{ type: "header", parameters: [{ type: "text", text: String(encabezado) }] }]
+            : []),
+          ...(parametros.length
+            ? [{ type: "body", parameters: parametros.map((t) => ({ type: "text", text: String(t) })) }]
+            : []),
+        ],
       },
     }),
   });
