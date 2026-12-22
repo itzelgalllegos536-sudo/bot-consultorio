@@ -109,14 +109,19 @@ function textoDelMensaje(msg) {
       return { texto: "[Mandó un sticker]" };
     case "location":
       return { texto: "[Mandó su ubicación]" };
+    /* Un boton de plantilla no es lo mismo que alguien escribiendo esa
+       palabra: el paciente le pico a UNA opcion de UN mensaje nuestro
+       que ya nombraba su cita. Se marca para poder atenderlo sin
+       adivinar. */
     case "button":
-      return { texto: msg.button?.text || "" };
+      return { texto: msg.button?.text || "", deBoton: true };
     case "interactive":
       return {
         texto:
           msg.interactive?.button_reply?.title ||
           msg.interactive?.list_reply?.title ||
           "",
+        deBoton: true,
       };
     default:
       return { texto: `[Mensaje de tipo ${msg.type}]` };
@@ -249,7 +254,7 @@ async function atenderMensaje(msg, nombre) {
     console.error("No pude revisar si es del consultorio:", e.message);
   }
 
-  let { texto, media } = textoDelMensaje(msg);
+  let { texto, media, deBoton } = textoDelMensaje(msg);
   if (quien && msg.type === "image") {
     const leido = await atiendeFoto(msg, chat);
     if (leido) texto = (msg.image?.caption ? msg.image.caption + "\n" : "") + leido;
@@ -335,6 +340,49 @@ async function atenderMensaje(msg, nombre) {
     } catch (e) {
       /* que un aviso que falla NUNCA tumbe la respuesta al paciente */
       console.error("No pude avisar del paciente nuevo:", e.message);
+    }
+  }
+
+  /* ── el boton de la plantilla se ejecuta, no se interpreta ───
+     Cuando el paciente le pica a "Confirmo" esta contestando a UN
+     mensaje nuestro que ya traia su fecha y su hora. Mandarle eso al
+     modelo con toda la conversacion encima es pedirle que adivine: y
+     adivino mal, se puso a repasar platicas viejas y a preguntarle
+     cual de sus citas queria confirmar, cuando la respuesta estaba en
+     el mensaje de arriba.
+
+     Esto es mecanico y se resuelve con la agenda: la cita que sigue,
+     que es para la que salio el recordatorio. Si no hay ninguna, se
+     deja pasar al modelo, que para eso sirve. */
+  if (deBoton && /confirm/i.test(String(texto || ""))) {
+    try {
+      const diez = agenda.diezDigitos(waId);
+      const hoy = agenda.hoyISO();
+      const suyas = await agenda.sbGet(
+        "citas_v2",
+        `telefono=ilike.*${diez}*&estado=eq.pendiente&fecha=gte.${hoy}` +
+          `&order=fecha.asc,hora.asc&limit=1`
+      );
+      const cita = suyas[0];
+      if (cita) {
+        await agenda.confirmar(cita.id);
+        const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
+        const gracias =
+          `Listo, tu cita del ${cuando} queda confirmada. ` +
+          `Ahi te esperamos. Si algo cambia, escribeme por aqui.`;
+        await enviarTexto(waId, gracias);
+        chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
+        await guardarChat(chat);
+        await avisaADoctora(
+          `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
+            (cita.tratamiento ? `\n${cita.tratamiento}` : "")
+        ).catch(() => {});
+        return;
+      }
+    } catch (e) {
+      /* Si algo falla aqui, que siga por el camino de siempre: el
+         modelo le contesta y la doctora se entera. */
+      console.error("No pude confirmar desde el boton:", e.message);
     }
   }
 
