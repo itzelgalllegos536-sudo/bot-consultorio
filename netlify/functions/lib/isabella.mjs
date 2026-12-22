@@ -194,6 +194,7 @@ async function ejecutar(nombre, args, chat, avisos) {
 
     if (nombre === "apartar_cita") {
       const { cita, pagaAnticipo, aprobar } = await agenda.apartar({
+        origen: "whatsapp",
         fecha: args.fecha,
         hora: args.hora,
         duracion: Number(args.duracion_min) || 60,

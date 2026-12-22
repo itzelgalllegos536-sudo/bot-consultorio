@@ -578,6 +578,11 @@ export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel"
 export async function apartar({
   fecha, hora, duracion = 60, doctora = "itzel",
   nombre, telefono, pacienteId = null, tratamiento = "", conocido = false,
+  /* De donde salio la cita. No es un detalle: la doctora necesita
+     saber si la persona escogio sola en la pagina o si Isabella le
+     dio opciones por WhatsApp, porque son dos conversaciones
+     distintas y se atienden distinto. Antes todo decia WhatsApp. */
+  origen = "pagina",
 }) {
   const { reglas } = await cargar();
   if (!(await sigueLibre({ fecha, hora, duracion, doctora }))) {
@@ -594,10 +599,10 @@ export async function apartar({
     estado: "pendiente",
     duracion_min: duracion,
     doctora,
-    creada_por: "whatsapp",
+    creada_por: origen === "whatsapp" ? "whatsapp" : "pagina",
     requiere_aprobacion: Boolean(reglas.aprobar_antes),
     pago_requerido: pagaAnticipo,
-    notas: "Apartada por WhatsApp con Isabella",
+    notas: origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas",
   };
   let cita;
   try {
@@ -608,7 +613,7 @@ export async function apartar({
     cita = await sbPost("citas_v2", {
       nombre, telefono, paciente_id: pacienteId, fecha, hora,
       tratamiento: tratamiento || "Por definir", estado: "pendiente",
-      notas: "Apartada por WhatsApp con Isabella",
+      notas: origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas",
     });
   }
   return { cita, pagaAnticipo, aprobar: Boolean(reglas.aprobar_antes) };
