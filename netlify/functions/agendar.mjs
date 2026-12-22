@@ -21,6 +21,7 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { ligaDeClip } from "./lib/clip.mjs";
+import { confirmaAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/agendar" };
 
@@ -251,6 +252,25 @@ export default async (req) => {
             console.error("No pude completar la cita:", e.message)
           );
       }
+
+      /* ── avisar que entró ────────────────────────────────────
+         A la doctora siempre: es una cita que apareció en su agenda
+         sin que ella la pusiera, y necesita enterarse en el momento.
+
+         Al paciente, solo si NO hay nada que pagar; si falta pagar,
+         la confirmación sale cuando Clip avise del pago, para no
+         decirle "ya quedó" a alguien que todavía no paga. */
+      const paraAvisar = {
+        nombre, telefono: a.telefono, fecha: a.fecha, hora: a.hora,
+        tratamiento: t?.nombre || null,
+      };
+      let via = null;
+      if (!(r.pagaAnticipo && anticipo > 0)) {
+        via = await confirmaAlPaciente(paraAvisar).catch(() => "no_se_pudo");
+      }
+      await avisaCitaNueva(paraAvisar, {
+        pagado: false, monto: anticipo, moneda: t?.moneda || "MXN", via,
+      }).catch(() => {});
 
       return json({
         hecho: true,

@@ -19,6 +19,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
+import { confirmaAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/clip" };
 
@@ -135,6 +136,20 @@ export default async (req) => {
           registrado_por: "clip-webhook",
         })
         .catch((e) => console.error("No pude registrar el pago:", e.message));
+
+      /* Y recién ahora se avisa. Antes de esto, un paciente pagaba su
+         liga y nadie se enteraba: ni él recibía confirmación ni a la
+         doctora le llegaba nada. La única señal era la pantalla del
+         navegador, que se cierra y ya. */
+      const cuanto = monto || Number(cita.pago_monto) || 0;
+      const divisa = (d?.currency || cita.pago_moneda || "MXN").toUpperCase();
+      const via = await confirmaAlPaciente(cita, {
+        pagado: true, monto: cuanto, moneda: divisa,
+      }).catch((e) => {
+        console.error("No pude confirmarle al paciente:", e.message);
+        return "no_se_pudo";
+      });
+      await avisaCitaNueva(cita, { pagado: true, monto: cuanto, moneda: divisa, via });
 
       return ok();
     }

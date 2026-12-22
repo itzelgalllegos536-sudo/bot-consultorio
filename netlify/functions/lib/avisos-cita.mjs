@@ -1,0 +1,147 @@
+/* ═══════════════════════════════════════════════════════════════════
+   AVISAR QUE HAY CITA
+
+   Faltaba esto: alguien agendaba desde la página, pagaba su liga de
+   Clip, y no pasaba nada más. Ni al paciente le llegaba confirmación
+   ni a la doctora le avisaba nadie. La única señal era la pantalla
+   del navegador, que se cierra y se acabó.
+
+   Dos avisos, por caminos distintos a propósito:
+
+     Al PACIENTE · nunca nos ha escrito —llegó por la web—, así que
+       la ventana de 24 horas de WhatsApp está cerrada y Meta solo
+       deja plantilla aprobada. Se prueban las que haya configuradas,
+       en los idiomas con los que Meta las registra, igual que los
+       recordatorios. Si ninguna pega, NO se finge que se mandó: se
+       devuelve "no_se_pudo" y la doctora se entera para escribirle.
+
+     A la DOCTORA · texto libre a su número, que sí nos escribe.
+
+   Nada de aquí tira un error hacia arriba: si el aviso falla, la cita
+   y el pago ya quedaron guardados y eso es lo que no se puede perder.
+   ═══════════════════════════════════════════════════════════════════ */
+
+import * as agenda from "./agenda.mjs";
+import {
+  leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta,
+} from "./comun.mjs";
+
+const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
+const DRA = "Dra. Itzel Gallegos";
+
+/* La de confirmación primero; si no está puesta, la del recordatorio
+   sirve igual porque lleva los mismos tres datos. */
+const PLANTILLAS = [
+  process.env.WA_TEMPLATE_CONFIRMA,
+  process.env.WA_TEMPLATE_RECORDATORIO,
+].filter(Boolean);
+
+const IDIOMA = process.env.WA_TEMPLATE_IDIOMA || "es_MX";
+const IDIOMA_EN = process.env.WA_TEMPLATE_IDIOMA_EN || "en_US";
+const idiomasDe = (base) => [...new Set([base, "es", "es_MX", "es_ES"])];
+
+const destinoDe = (tel) => {
+  const d = agenda.diezDigitos(tel || "");
+  return d.length >= 10 ? "52" + d : "";
+};
+
+const dinero = (n, m) =>
+  (m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`;
+
+/* ── el texto, cuando sí se puede escribir libre ─────────────────── */
+function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en }) {
+  const n = String(nombre || "").split(" ")[0];
+  if (en) {
+    return pagado
+      ? `Hi ${n}, your payment of ${dinero(monto, moneda)} came through and your visit with ${DRA} is confirmed.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nThere's a 15-minute grace period. If anything changes, just message me here.`
+      : `Hi ${n}, your appointment with ${DRA} is booked.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nThere's a 15-minute grace period. If anything changes, just message me here.`;
+  }
+  return pagado
+    ? `Hola ${n}, tu pago de ${dinero(monto, moneda)} entró y tu cita con la ${DRA} quedó confirmada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`
+    : `Hola ${n}, tu cita con la ${DRA} quedó agendada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`;
+}
+
+async function plantillaComoSea(destino, params, en) {
+  const idiomas = en ? [...new Set([IDIOMA_EN, "en", "en_US"])] : idiomasDe(IDIOMA);
+  for (const nombre of PLANTILLAS) {
+    for (const idioma of idiomas) {
+      try {
+        await enviarPlantilla(destino, nombre, params, idioma);
+        return true;
+      } catch (e) {
+        /* nombre o idioma que no existe: se sigue probando. Cualquier
+           otra cosa (token, número, límite de Meta) no se arregla
+           probando más, así que se corta. */
+        if (!/132001|132000|does not exist|no existe/i.test(String(e.message || ""))) {
+          console.error("Plantilla falló:", e.message);
+          return false;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Confirma al paciente. Devuelve 'texto' | 'plantilla' | 'no_se_pudo'. */
+export async function confirmaAlPaciente(cita, { pagado = false, monto = null, moneda = "MXN" } = {}) {
+  const destino = destinoDe(cita?.telefono);
+  if (!destino) return "no_se_pudo";
+
+  let en = false;
+  try {
+    const mapa = await agenda.idiomasPorTelefono();
+    en = (mapa.get(agenda.diezDigitos(cita.telefono)) || "").startsWith("en");
+  } catch {
+    /* sin el mapa se asume español, que es lo más común */
+  }
+
+  const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
+  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en });
+
+  try {
+    const chat = await leerChat(destino);
+    if (ventanaAbierta(chat)) {
+      await enviarTexto(destino, texto);
+      chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+      if (!chat.nombre && cita.nombre) chat.nombre = cita.nombre;
+      await guardarChat(chat);
+      return "texto";
+    }
+  } catch (e) {
+    console.error("No pude leer el chat:", e.message);
+  }
+
+  const primerNombre = String(cita.nombre || "").split(" ")[0];
+  const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en);
+  return fue ? "plantilla" : "no_se_pudo";
+}
+
+/** Un WhatsApp a la doctora. Nunca truena. */
+export async function avisaALaDoctora(texto) {
+  if (!WA_AVISOS) return false;
+  try {
+    await enviarTexto(WA_AVISOS, texto);
+    return true;
+  } catch (e) {
+    console.error("No pude avisarle a la doctora:", e.message);
+    return false;
+  }
+}
+
+/** El aviso de que entró una cita, con lo que la doctora necesita ver. */
+export async function avisaCitaNueva(cita, { pagado, monto, moneda, via }) {
+  const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
+  const cabeza = pagado ? "💳 Cita pagada" : "🗓️ Cita nueva (falta el pago)";
+  const avisado =
+    via === "no_se_pudo"
+      ? "\n\n⚠️ No pude mandarle la confirmación: no nos ha escrito y la plantilla de Meta no pegó. Escríbele tú."
+      : via
+        ? "\n\nYa le confirmé por WhatsApp."
+        : "";
+  return avisaALaDoctora(
+    `${cabeza}\n\n${cita.nombre || "Sin nombre"}\n${cita.telefono || "sin teléfono"}\n${cuando}` +
+      (cita.tratamiento ? `\n${cita.tratamiento}` : "") +
+      (pagado && monto ? `\nPagó ${dinero(monto, moneda)}` : "") +
+      avisado
+  );
+}
