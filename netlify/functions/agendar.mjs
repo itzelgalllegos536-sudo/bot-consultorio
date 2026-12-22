@@ -252,11 +252,61 @@ export default async (req) => {
       if (!a.fecha || !a.hora)
         return json({ error: "Falta escoger el horario." }, 400);
 
-      const tipos = await tiposDeCita(a.en === true || a.en === "true");
+      const en = a.en === true || a.en === "true";
+      const tipos = await tiposDeCita(en);
       const t = tipos.find((x) => x.clave === String(a.tipo)) || tipos[0] || null;
       const duracion = Number(a.duracion) || t?.duracion_min || 60;
 
       const yo = await quienEs(telefono);
+
+      /* ── el expediente ────────────────────────────────────
+         Quien mete su propia cita desde la pagina no tenia expediente:
+         la cita se guardaba con paciente_id vacio y, cuando entraba el
+         pago, el renglon de pagos_v2 heredaba ese vacio. El dinero no
+         aparecia en el expediente de nadie y ella lo tenia que juntar
+         a mano.
+
+         Asi que se le abre aqui, con lo que el mismo escribio. Si ya
+         tenia, se usa el suyo: no se abre un segundo expediente al
+         mismo telefono. */
+      let pacienteId = yo.paciente_id || null;
+      /* "incierto" es que la busqueda trono, no que no exista. Abrir
+         expediente a ciegas ahi duplicaria el de un paciente que si
+         tiene, y un expediente repetido parte su historia en dos. */
+      if (!pacienteId && yo.incierto) {
+        console.error(
+          "No supe si ya tenia expediente, asi que no le abri uno nuevo:",
+          telefono
+        );
+      } else if (!pacienteId) {
+        /* La pagina pide el nombre en un solo campo. Primera palabra
+           nombre, el resto apellidos: cualquier cosa mas lista que eso
+           es adivinar, y ella lo corrige en el portal en un segundo. */
+        const partes = nombre.split(/\s+/).filter(Boolean);
+        try {
+          const nuevo = await agenda.sbPost("pacientes_v2", {
+            nombre: partes[0] || nombre,
+            apellidos: partes.length > 1 ? partes.slice(1).join(" ") : null,
+            telefono,
+            correo: a.email ? String(a.email).slice(0, 120) : null,
+            /* El idioma sale de en que idioma estaba la pagina cuando
+               la lleno: es el unico dato de idioma que hay de el. */
+            idioma: en ? "en" : "es",
+            /* "origen" y no "creado_por": es el campo que el portal ya
+               escribe en pacientes_v2 cuando abre un expediente desde
+               una solicitud. Una columna que no existe tumba el alta
+               entera, y preferimos copiar lo que se sabe que funciona
+               antes que estrenar un nombre. */
+            origen: "pagina",
+          });
+          pacienteId = nuevo?.id || null;
+        } catch (e) {
+          /* Una cita sin expediente se arregla despues; una cita que
+             no se aparto, no: el horario se le va a alguien mas. Por
+             eso esto no la tumba, nada mas se queja en el log. */
+          console.error("No pude abrirle expediente al paciente:", e.message);
+        }
+      }
 
       let r;
       try {
@@ -266,7 +316,7 @@ export default async (req) => {
           duracion,
           nombre,
           telefono,
-          pacienteId: yo.paciente_id || null,
+          pacienteId,
           tratamiento: t?.nombre || a.motivo || "Por definir",
           tipoId: t?.clave || null,
           conocido: yo.conocido,
