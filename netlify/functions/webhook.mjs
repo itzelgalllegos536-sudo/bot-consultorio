@@ -342,10 +342,43 @@ async function atenderMensaje(msg, nombre) {
     }
   }
 
-  // Si la doctora tomó la conversación, Isabella no contesta
+  /* ── la pausa, que antes no se quitaba nunca ─────────────────
+     Isabella se calla cuando no sabe algo, cuando es urgente o
+     cuando la doctora toma la conversación. Eso está bien. Lo que
+     estaba mal es que no había manera de volver: el chat se quedaba
+     pausado para siempre y el paciente podía escribir diez veces sin
+     que nadie le contestara, porque la doctora no puede abrir
+     WhatsApp con este número y la pausa no se veía por ningún lado.
+
+     Ahora se sale de la pausa de tres formas: la doctora lo dice por
+     WhatsApp ("ya le contesté, sigue tú"), lo quita desde la bandeja
+     del portal, o se vence sola. Lo de vencerse sola es a propósito:
+     va a olvidarse de despausar, y pasado un día es mejor que
+     Isabella conteste a que el paciente siga hablándole a una pared. */
+  const PAUSA_MAXIMA = 24 * 60 * 60 * 1000;
   if (chat.pausado) {
-    await guardarChat(chat);
-    return;
+    /* Sin fecha = se pausó antes de que existiera este contador, o
+       sea hace quién sabe cuánto. Esas se revivien de una vez: son
+       justo las que llevan días calladas sin que nadie lo supiera. */
+    const desde = Number(chat.pausadoEn || 0);
+    if (!desde || Date.now() - desde > PAUSA_MAXIMA) {
+      chat.pausado = false;
+      chat.pausadoEn = null;
+      await avisaADoctora(
+        `▶️ Isabella vuelve a contestarle a ${chat.nombre || "+" + waId}\n\n` +
+        `Llevaba rato en pausa y el paciente escribió otra vez. Si todavía quieres atenderlo tú, dímelo y la vuelvo a pausar.`
+      );
+    } else {
+      /* sigue en pausa: se le avisa a ella que insistió, para que no
+         se quede esperando una respuesta que nadie va a dar */
+      await avisaADoctora(
+        `🔇 ${chat.nombre || "+" + waId} escribió otra vez\n\n` +
+        `"${String(texto || "").trim().slice(0, 300)}"\n\n` +
+        `Esta conversación está en pausa, así que no le contesté. Cuando quieras que siga, dime "sigue tú con ${chat.nombre || waId}".`
+      );
+      await guardarChat(chat);
+      return;
+    }
   }
 
   try {
@@ -387,6 +420,7 @@ async function atenderMensaje(msg, nombre) {
     }
     if (paraLaDoctora.length) {
       chat.pausado = true;
+      chat.pausadoEn = Date.now();
       const urge = paraLaDoctora.some((x) => x.tipo === "urgente");
       const paraHoy = paraLaDoctora.some((x) => x.tipo === "hoy_mismo");
       const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;

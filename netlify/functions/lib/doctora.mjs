@@ -18,6 +18,7 @@ import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
+import { leerChat, guardarChat } from "./comun.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -389,6 +390,16 @@ const TOOLS_BASE = [
         estado: { type: "string", enum: ["confirmada", "llego", "cerrada", "no_vino"] },
       },
       required: ["cita_id", "estado"],
+    },
+  },
+  {
+    name: "reanudar",
+    description:
+      "Hace que Isabella vuelva a contestarle a un paciente. Se usa cuando la doctora ya atendió esa conversación y quiere que Isabella siga: 'ya le contesté a María, sigue tú'.",
+    input_schema: {
+      type: "object",
+      properties: { telefono: { type: "string" } },
+      required: ["telefono"],
     },
   },
   {
@@ -813,6 +824,22 @@ async function corre(nombre, a, quien, ctx) {
         quien: vieja.nombre,
         era: `${agenda.fechaEnPalabras(vieja.fecha)} a las ${agenda.horaEnPalabras(vieja.hora)}`,
       };
+    }
+
+    if (nombre === "reanudar") {
+      const diez = agenda.diezDigitos(a.telefono || "");
+      if (diez.length < 10) return "Ese teléfono se ve incompleto.";
+      /* El chat se guarda con el wa_id de México */
+      for (const posible of ["52" + diez, "521" + diez, diez]) {
+        const chat = await leerChat(posible);
+        if (chat && Array.isArray(chat.mensajes) && chat.mensajes.length) {
+          chat.pausado = false;
+          chat.reanudadoEn = Date.now();
+          await guardarChat(chat);
+          return { hecho: true, de_quien: chat.nombre || posible };
+        }
+      }
+      return "No encuentro una conversación con ese número.";
     }
 
     if (nombre === "estado_cita") {

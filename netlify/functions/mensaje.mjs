@@ -130,6 +130,7 @@ export default async (req) => {
       chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
       // Si la doctora escribe, Isabella se hace a un lado en ese chat
       chat.pausado = true;
+      chat.pausadoEn = Date.now();
       chat.actualizado = Date.now();
       await guardarChat(chat);
       return json({ ok: true, como: "texto" });

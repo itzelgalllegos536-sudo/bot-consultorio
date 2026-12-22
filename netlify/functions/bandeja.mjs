@@ -80,12 +80,14 @@ export default async (req) => {
         chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
         // Cuando la doctora contesta, Isabella se pausa en ese chat
         chat.pausado = true;
+        chat.pausadoEn = Date.now();
         await guardarChat(chat);
         return json({ ok: true });
       }
 
       if (b.accion === "pausar") {
         chat.pausado = !!b.pausado;
+        chat.pausadoEn = chat.pausado ? Date.now() : null;
         await guardarChat(chat);
         return json({ ok: true, pausado: chat.pausado });
       }
