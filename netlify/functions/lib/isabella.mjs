@@ -1,4 +1,5 @@
 import { SYSTEM_PROMPT } from "./conocimiento.mjs";
+import { tiposDeCita } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 
@@ -326,6 +327,33 @@ function deDondeLlego(chat) {
   );
 }
 
+/* Los precios, de la misma fuente que la página de citas.
+   Antes vivían escritos en el prompt y se quedaron viejos: Isabella
+   decía 28 dólares donde la página cobraba 17. Si la consulta falla,
+   NO se inventa una lista: se le dice que no la tiene, y por su regla
+   de "si no sabes, no contestes" eso la manda con la doctora. */
+async function listaDePrecios(en) {
+  let tipos = [];
+  try {
+    tipos = await tiposDeCita(Boolean(en));
+  } catch (e) {
+    console.error("No pude leer los tipos de cita:", e.message);
+  }
+  if (!tipos.length)
+    return `\n\n# Para qué se puede agendar\nNo pude consultar la lista de citas en este momento, así que NO tienes precios. Si te preguntan uno, no lo inventes: avísale a la doctora.`;
+
+  const money = (n, m) => (m === "USD" ? `US$${n}` : `$${n} MXN`);
+  const renglones = tipos.map((t) => {
+    const nom = en ? t.nombre_en || t.nombre : t.nombre;
+    const total = money(t.precio, t.moneda);
+    const paga = t.anticipo >= t.precio
+      ? `se paga completo (${total}) al apartar`
+      : `cuesta ${total} y se aparta con ${money(t.anticipo, t.moneda)}; el resto en el consultorio`;
+    return `- ${nom}: ${paga}. Dura ${t.duracion_min} minutos.${t.etiqueta ? ` (${t.etiqueta})` : ""}`;
+  });
+  return `\n\n# Para qué se puede agendar (precios de hoy)\n${renglones.join("\n")}\nEstos son los precios buenos. No los conviertas ni los redondees: dilos como vienen.`;
+}
+
 export async function responder(chat) {
   const messages = historialParaClaude(chat.mensajes);
   const avisos = [];
@@ -336,7 +364,8 @@ export async function responder(chat) {
     (chat.nombre ? `Nombre de perfil de WhatsApp: ${chat.nombre}. ` : "") +
     `Número: +${chat.wa_id}. ${quien}\n` +
     `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.` +
-    deDondeLlego(chat);
+    deDondeLlego(chat) +
+    (await listaDePrecios(chat.paciente?.idioma === "en"));
 
   const texto = await vuelta({
     system: SYSTEM_PROMPT + contexto,
