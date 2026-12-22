@@ -21,7 +21,7 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { ligaDeClip } from "./lib/clip.mjs";
-import { confirmaAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
+import { confirmaAlPaciente, correoAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/agendar" };
 
@@ -262,11 +262,12 @@ export default async (req) => {
          decirle "ya quedó" a alguien que todavía no paga. */
       const paraAvisar = {
         nombre, telefono: a.telefono, fecha: a.fecha, hora: a.hora,
-        tratamiento: t?.nombre || null,
+        tratamiento: t?.nombre || null, email: a.email || null,
       };
       let via = null;
       if (!(r.pagaAnticipo && anticipo > 0)) {
         via = await confirmaAlPaciente(paraAvisar).catch(() => "no_se_pudo");
+        await correoAlPaciente(paraAvisar).catch(() => {});
       }
       await avisaCitaNueva(paraAvisar, {
         pagado: false, monto: anticipo, moneda: t?.moneda || "MXN", via,

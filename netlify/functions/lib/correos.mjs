@@ -123,6 +123,52 @@ export function correoDeCita(esp, cita, paciente) {
   return { asunto: `Cita ${fechaLarga(cita.fecha)} · ${paciente || cita.nombre || ""}`, html: MARCO("Tienes una cita", cuerpo) };
 }
 
+/* ── el correo del paciente ───────────────────────────────────────
+   El WhatsApp puede no llegar: si nunca nos ha escrito, la ventana de
+   24 h está cerrada y depende de que la plantilla de Meta pegue. El
+   correo no depende de nada de eso, y además le queda al paciente algo
+   que puede volver a abrir el día de su cita para ver la dirección. */
+export function correoParaPaciente(cita, { pagado, monto, moneda, en } = {}) {
+  const n = String(cita.nombre || "").split(" ")[0];
+  const m = (moneda || "MXN").toUpperCase() === "USD" ? `US$${monto}` : `$${monto}`;
+  const MAPA = "https://www.google.com/maps/dir/?api=1&destination=Calz.+Defensores+de+Baja+California+40%2C+Buena+Vista%2C+Tijuana%2C+B.C.";
+  const t = en
+    ? {
+        hola: `Hi ${n},`,
+        linea: pagado
+          ? `your payment of ${m} came through and your visit is confirmed.`
+          : `your appointment is booked.`,
+        dia: "Day", hora: "Time", que: "What for", donde: "Where",
+        comoLlegar: "Get directions",
+        nota: "There's a 15-minute grace period. If you need to move it, let us know 24 hours ahead.",
+        titulo: pagado ? "Your visit is confirmed" : "Your visit is booked",
+        asunto: `${pagado ? "Confirmed" : "Booked"} · ${fechaLarga(cita.fecha)}`,
+      }
+    : {
+        hola: `Hola ${n},`,
+        linea: pagado
+          ? `tu pago de ${m} entró y tu cita quedó confirmada.`
+          : `tu cita quedó agendada.`,
+        dia: "Día", hora: "Hora", que: "Qué es", donde: "Dónde",
+        comoLlegar: "Cómo llegar",
+        nota: "Hay 15 minutos de tolerancia. Si necesitas moverla, avísanos con 24 horas de anticipación.",
+        titulo: pagado ? "Tu cita quedó confirmada" : "Tu cita quedó agendada",
+        asunto: `${pagado ? "Cita confirmada" : "Cita agendada"} · ${fechaLarga(cita.fecha)}`,
+      };
+
+  const cuerpo = `
+    <p style="font-size:15px;color:#241F1E;margin:0 0 16px">${t.hola} ${t.linea}</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;color:#241F1E">
+      <tr><td style="padding:8px 0;color:#857B79;width:110px">${t.dia}</td><td><b>${fechaLarga(cita.fecha)}</b></td></tr>
+      <tr><td style="padding:8px 0;color:#857B79">${t.hora}</td><td><b>${hora12(cita.hora)}</b></td></tr>
+      <tr><td style="padding:8px 0;color:#857B79">${t.que}</td><td>${cita.tratamiento || cita.subtitulo || "—"}</td></tr>
+      <tr><td style="padding:8px 0;color:#857B79">${t.donde}</td><td>Calz. Defensores de Baja California 40<br>Buena Vista, Tijuana</td></tr>
+    </table>
+    <p style="margin:18px 0 0"><a href="${MAPA}" style="color:#C98C86">${t.comoLlegar}</a></p>
+    <p style="font-size:13px;color:#857B79;margin:18px 0 0">${t.nota}</p>`;
+  return { asunto: t.asunto, html: MARCO(t.titulo, cuerpo) };
+}
+
 /* Corte semanal de un especialista */
 export function correoDeCorte(esp, { desde, hasta, hechos, pendientes }) {
   const fila = t => `

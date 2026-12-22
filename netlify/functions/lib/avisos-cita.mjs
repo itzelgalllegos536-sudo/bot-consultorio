@@ -25,6 +25,7 @@ import * as agenda from "./agenda.mjs";
 import {
   leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta,
 } from "./comun.mjs";
+import { mandaCorreo, correoParaPaciente } from "./correos.mjs";
 
 const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
 const DRA = "Dra. Itzel Gallegos";
@@ -114,6 +115,28 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
   const primerNombre = String(cita.nombre || "").split(" ")[0];
   const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en);
   return fue ? "plantilla" : "no_se_pudo";
+}
+
+/* El correo va además del WhatsApp, no en su lugar. El WhatsApp puede
+   no salir —ventana cerrada, plantilla que no pega—; el correo no
+   depende de nada de eso, y al paciente le queda algo que puede volver
+   a abrir el día de su cita para ver la dirección. */
+export async function correoAlPaciente(cita, opciones = {}) {
+  const para = String(cita?.email || "").trim();
+  if (!para || !para.includes("@")) return false;
+  try {
+    let en = false;
+    try {
+      const mapa = await agenda.idiomasPorTelefono();
+      en = (mapa.get(agenda.diezDigitos(cita.telefono || "")) || "").startsWith("en");
+    } catch {}
+    const { asunto, html } = correoParaPaciente(cita, { ...opciones, en });
+    await mandaCorreo({ para, asunto, html });
+    return true;
+  } catch (e) {
+    console.error("No pude mandarle el correo al paciente:", e.message);
+    return false;
+  }
 }
 
 /** Un WhatsApp a la doctora. Nunca truena. */

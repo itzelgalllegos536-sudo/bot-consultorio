@@ -19,7 +19,7 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import { confirmaAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
+import { confirmaAlPaciente, correoAlPaciente, avisaCitaNueva } from "./lib/avisos-cita.mjs";
 
 export const config = { path: "/api/clip" };
 
@@ -149,6 +149,7 @@ export default async (req) => {
         console.error("No pude confirmarle al paciente:", e.message);
         return "no_se_pudo";
       });
+      await correoAlPaciente(cita, { pagado: true, monto: cuanto, moneda: divisa });
       await avisaCitaNueva(cita, { pagado: true, monto: cuanto, moneda: divisa, via });
 
       return ok();
