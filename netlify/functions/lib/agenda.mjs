@@ -554,8 +554,12 @@ export async function porDia({ porDia = 2, maxDias = 8, ...args } = {}) {
 }
 
 /** ¿ese horario sigue libre? Se revisa otra vez al momento de apartar. */
-export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel" }) {
+export async function sigueLibre({ fecha, hora, duracion = null, doctora = "itzel" }) {
   const { reglas, bloqueos } = await cargar();
+  /* Sin duracion se usaba una hora. El default de la doctora son dos:
+     con 60 esta comprobacion daba por libre un hueco donde la cita no
+     cabia, y el sillon quedaba encimado con la de despues. */
+  duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
   const t = min(hora);
 
   /* El horario del DIA, no uno global. El sabado abre y cierra a otra
@@ -588,7 +592,7 @@ export async function sigueLibre({ fecha, hora, duracion = 60, doctora = "itzel"
  * la doctora lo vea. Devuelve { cita, pagaAnticipo, aprobar }.
  */
 export async function apartar({
-  fecha, hora, duracion = 60, doctora = "itzel",
+  fecha, hora, duracion = null, doctora = "itzel",
   nombre, telefono, pacienteId = null, tratamiento = "", conocido = false,
   /* Cual de los tipos de cita es. No se guardaba, y sin esto la
      pantalla de "ya pagaste" no puede decir de que era la cita: salia
@@ -601,6 +605,9 @@ export async function apartar({
   origen = "pagina",
 }) {
   const { reglas } = await cargar();
+  /* Se normaliza ANTES de usarla: mas abajo se guarda tal cual en
+     duracion_min, y sin esto la cita se apartaba con duracion nula. */
+  duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
   if (!(await sigueLibre({ fecha, hora, duracion, doctora }))) {
     const e = new Error("Ese horario ya se ocupó");
     e.ocupado = true;

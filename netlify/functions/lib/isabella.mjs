@@ -66,7 +66,7 @@ const TOOLS = [
       properties: {
         duracion_min: {
           type: "number",
-          description: "Cuánto va a durar. 30 una revisión, 60 una valoración o limpieza, 90 o 120 un tratamiento largo. Si no sabes, 60.",
+          description: "Cuánto va a durar, en minutos. Una revisión de primera vez son 45. Cualquier tratamiento son 120, no 60: el tiempo incluye consentimiento, acomodar, cobrar y limpiar. Una cirugía con especialista son 180. Si el tratamiento viene en la lista de tipos, usa la duración de ahí. Si no sabes, déjalo vacío. Nunca pongas menos para que algo quepa.",
         },
         franja: {
           type: "string",
@@ -85,7 +85,7 @@ const TOOLS = [
       properties: {
         fecha: { type: "string", description: "Tal como te la dio horarios_disponibles (2026-12-15)" },
         hora: { type: "string", description: "Tal como te la dio horarios_disponibles (13:00)" },
-        duracion_min: { type: "number" },
+        duracion_min: { type: "number", description: "Minutos. Déjalo vacío si no lo sabes: se usan los 120 de la doctora." },
         nombre: { type: "string", description: "Nombre completo de la persona" },
         motivo: { type: "string", description: "Para qué viene, en pocas palabras" },
       },
@@ -174,7 +174,7 @@ async function ejecutar(nombre, args, chat, avisos) {
          4 le parecía que nunca hay espacio. La página ya estaba
          arreglada; esto se había quedado atrás. */
       const dias = await agenda.porDia({
-        duracion: Number(args.duracion_min) || 60,
+        duracion: Number(args.duracion_min) || null,
         franja: args.franja || "cualquiera",
         porDia: 2,
         maxDias: 5,
@@ -197,7 +197,11 @@ async function ejecutar(nombre, args, chat, avisos) {
         origen: "whatsapp",
         fecha: args.fecha,
         hora: args.hora,
-        duracion: Number(args.duracion_min) || 60,
+        /* Sin duracion se pasa null a proposito: apartar() le pone los
+           120 de la doctora. Aqui iba 60 fijo, o sea que una cita que
+           el paciente pidio por WhatsApp se apartaba a la mitad de lo
+           que de verdad dura y la siguiente quedaba encimada. */
+        duracion: Number(args.duracion_min) || null,
         nombre: args.nombre,
         telefono: chat.wa_id,
         pacienteId: paciente ? paciente.id : null,
@@ -289,10 +293,10 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700 }) {
  */
 export async function responderDoctora(chat, quien, enviar) {
   const messages = historialParaClaude(chat.mensajes);
-  let reglas = null;
-  try { ({ reglas } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
+  let reglas = null, tipos = [];
+  try { ({ reglas, tipos } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
   const texto = await vuelta({
-    system: promptDoctora(quien, reglas),
+    system: promptDoctora(quien, reglas, tipos),
     tools: TOOLS_DOCTORA,
     messages,
     maxTokens: 900,

@@ -310,7 +310,7 @@ const TOOLS_BASE = [
     input_schema: {
       type: "object",
       properties: {
-        duracion_min: { type: "number", description: "Cuanto le toma ese tratamiento. Si no sabes, 60." },
+        duracion_min: { type: "number", description: "Cuanto le toma ese tratamiento en minutos. Si no sabes, dejalo vacio: se usan los 120 de la doctora. Nunca pongas menos para que quepa." },
         franja: { type: "string", description: "manana, tarde o cualquiera" },
         doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
       },
@@ -340,7 +340,7 @@ const TOOLS_BASE = [
         telefono: { type: "string" },
         fecha: { type: "string", description: "2026-12-15" },
         hora: { type: "string", description: "13:00, en 24 horas" },
-        duracion_min: { type: "number", description: "Si no dice, 60" },
+        duracion_min: { type: "number", description: "Minutos. Si no dice, dejalo vacio: se usan los 120 de la doctora." },
         tratamiento: { type: "string" },
         doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
       },
@@ -649,7 +649,7 @@ const TOOLS_BASE = [
         paciente_id: { type: "string", description: "Si ya existe en el expediente" },
         fecha: { type: "string", description: "2026-12-19. Si no dice, hoy" },
         hora: { type: "string", description: "17:30, en 24 horas" },
-        duracion_min: { type: "number", description: "Si no dice, 60" },
+        duracion_min: { type: "number", description: "Minutos. Si no dice, dejalo vacio: se usan los 120 de la doctora." },
         tratamiento: { type: "string" },
         monto: { type: "number", description: "Lo que se le va a cobrar" },
         moneda: { type: "string", description: "MXN o USD. Si no dice, MXN" },
@@ -734,7 +734,7 @@ async function corre(nombre, a, quien, ctx) {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       const { reglas } = await agenda.cargar();
       const opciones = await agenda.sugerir({
-        duracion: Number(a.duracion_min) || 60,
+        duracion: await duracionDe(a.duracion_min),
         franja: a.franja || "cualquiera",
         doctora: a.doctora || "itzel",
       });
@@ -760,7 +760,7 @@ async function corre(nombre, a, quien, ctx) {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       if (a.fecha < hoy())
         return "Esa fecha ya pasó. Pregúntale a la doctora qué día quiere.";
-      const dur = Number(a.duracion_min) || 60;
+      const dur = await duracionDe(a.duracion_min);
       const libre = await agenda.sigueLibre({
         fecha: a.fecha, hora: a.hora, duracion: dur,
         doctora: a.doctora || "itzel",
@@ -1311,7 +1311,7 @@ async function corre(nombre, a, quien, ctx) {
       if (diez.length < 10) return "Ese teléfono se ve incompleto.";
       const fecha = a.fecha || agenda.hoyISO();
       const hora = String(a.hora || "").slice(0, 5);
-      const duracion = Number(a.duracion_min) || 60;
+      const duracion = await duracionDe(a.duracion_min);
       const moneda = (a.moneda || "MXN").toUpperCase();
       const tratamiento = a.tratamiento || "Por definir";
 
@@ -1531,7 +1531,22 @@ function bloqueCampanas() {
   );
 }
 
-export function promptDoctora(quien, reglas = null) {
+/* Cuanto dura una cita cuando el modelo no lo dijo. Aqui estaba 60 a
+   secas, en cuatro lugares, y el default de verdad de la doctora son
+   120: cualquier tratamiento le aparta dos horas porque el tiempo no
+   es solo el tratamiento, es consentimiento, acomodar, cobrar y
+   limpiar. Con 60 el bot apartaba la mitad y una hora despues el
+   sillon quedaba encimado con la cita siguiente. */
+async function duracionDe(min) {
+  const n = Number(min);
+  if (Number.isFinite(n) && n > 0) return n;
+  try {
+    const { reglas } = await agenda.cargar();
+    return Number(reglas?.duracion_default_min) || 120;
+  } catch { return 120; }
+}
+
+export function promptDoctora(quien, reglas = null, tipos = []) {
   return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
 
 # Cómo le hablas
@@ -1574,6 +1589,16 @@ ${reglas
 - Nunca digas que no sabes el horario.
 - **Nunca digas que un día está libre ni propongas horas tú.** Para eso está opciones_de_cita, que ya sabe el horario, lo agendado y la hora a la que cada cita todavía cabe.
 - Una cita tiene que caber completa antes de la hora de cierre. Pásale a opciones_de_cita cuánto dura ese tratamiento.
+
+# Cuánto dura cada cosa
+${(Array.isArray(tipos) && tipos.length)
+  ? tipos.filter((t) => t && t.nombre)
+      .map((t) => `- ${t.nombre}: ${Number(t.duracion_min) || Number(reglas?.duracion_default_min) || 120} minutos.`)
+      .join("\n")
+  : "- No tienes la lista cargada: pregúntale a la doctora cuánto dura antes de apartar nada."}
+- Si el tratamiento no está en esa lista, son ${Number(reglas?.duracion_default_min) || 120} minutos, no una hora. El tiempo no es solo el tratamiento: es el consentimiento, acomodar, cobrar y limpiar.
+- Una cirugía con especialista se va a tres horas.
+- **Nunca inventes una duración más corta para que algo quepa.** Si no cabe, no cabe, y se busca otro día.
 
 # El CRM, el catálogo, los gastos y la ortodoncia
 - **a_quien_le_escribo** es la lista de a quién vale la pena buscar hoy y por qué. Ya trae filtrado a quien tiene cita, a quien descansa y a quien se le escribió hace poco: no la vuelvas a filtrar tú. Dale los que urgen primero, con el motivo en media frase, no la lista entera.
