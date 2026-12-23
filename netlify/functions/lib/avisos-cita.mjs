@@ -30,6 +30,16 @@ import { politicaDeCitas } from "./tipos.mjs";
 
 const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
 const DRA = "Dra. Itzel Gallegos";
+/* Quien lleva ESA cita. Las plantillas de Meta traen la variable de
+   doctora justo para esto, pero el codigo mandaba siempre la misma:
+   a un paciente de la Dra. Karina le llegaba su confirmacion a nombre
+   de la otra. La agenda es compartida, asi que la cita ya dice de
+   quien es; de ahi sale. */
+const DRAS = {
+  itzel : process.env.DRA_ITZEL  || "Dra. Itzel Gallegos",
+  karina: process.env.DRA_KARINA || "Dra. Karina Castro",
+};
+const draDe = (cita) => DRAS[String(cita?.doctora || "").toLowerCase()] || DRA;
 
 /* La de confirmación primero; si no está puesta, la del recordatorio
    sirve igual porque lleva los mismos tres datos. */
@@ -55,8 +65,9 @@ const dinero = (n, m) =>
   (m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`;
 
 /* ── el texto, cuando sí se puede escribir libre ─────────────────── */
-function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en }) {
+function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en, dra = DRA }) {
   const n = String(nombre || "").split(" ")[0];
+  const DRA = dra;
   if (en) {
     return pagado
       ? `Hi ${n}, your payment of ${dinero(monto, moneda)} came through and your visit with ${DRA} is confirmed.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nThere's a 15-minute grace period. If anything changes, just message me here.`
@@ -73,7 +84,7 @@ function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en }) {
    y no hay manera de saber que arreglar. */
 let ultimoMotivo = null;
 
-async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
+async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS, dra = DRA) {
   const idiomas = en ? [...new Set([IDIOMA_EN, "en", "en_US"])] : idiomasDe(IDIOMA);
   ultimoMotivo = cuales.length ? null : "no hay plantilla configurada";
   for (const nombre of cuales) {
@@ -84,7 +95,7 @@ async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
            {{1}}"- ademas de las del cuerpo, y sin el Meta rechaza el
            mensaje entero. enviarPlantilla prueba con y sin el, asi que
            mandarlo aqui no estorba a las plantillas que no lo llevan. */
-        await enviarPlantilla(destino, nombre, params, idioma, DRA);
+        await enviarPlantilla(destino, nombre, params, idioma, dra);
         return true;
       } catch (e) {
         ultimoMotivo = `${nombre} (${idioma}): ${String(e.message || e).slice(0, 160)}`;
@@ -139,7 +150,8 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
      en que el dinero ya cambió de manos y donde de verdad importa que
      la haya leído. Antes de pagar la lee en la página. */
   const politica = pagado ? await politicaDeCitas(en).catch(() => "") : "";
-  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en }) +
+  const dra = draDe(cita);
+  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en, dra }) +
     (politica ? `\n\n${politica}` : "");
 
   try {
@@ -178,7 +190,7 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
      Si la de cita agendada no esta puesta, mejor que no salga nada por
      WhatsApp: el correo lleva la confirmacion completa. */
   const cuales = SOLO_CONFIRMA;
-  const fue = await plantillaComoSea(destino, [primerNombre, DRA, cuando], en, cuales);
+  const fue = await plantillaComoSea(destino, [primerNombre, dra, cuando], en, cuales, dra);
   if (fue) return "plantilla";
   return `no_se_pudo:${ultimoMotivo || "sin motivo"}`;
 }

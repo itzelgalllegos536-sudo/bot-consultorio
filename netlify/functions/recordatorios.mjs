@@ -56,20 +56,30 @@ const HORA = 60 * 60 * 1000;
 const LINKTREE = "https://linktr.ee/draitzel";
 const TEL = "(664) 763-91-46";
 
-function primerAviso(nombre, cuando, limite, en) {
+/* Quien lleva ESA cita. La agenda es compartida: a un paciente de la
+   Dra. Karina le llegaba el recordatorio a nombre de la otra. */
+const DRAS = {
+  itzel : process.env.DRA_ITZEL  || "Dra. Itzel Gallegos",
+  karina: process.env.DRA_KARINA || "Dra. Karina Castro",
+};
+const draDe = (cita) => DRAS[String(cita?.doctora || "").toLowerCase()] || DRAS.itzel;
+/* En ingles se dice "Dr.", no "la Dra." */
+const draEn = (d) => String(d).replace(/^Dra\.\s*/i, "Dr. ");
+
+function primerAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
   const n = String(nombre || "").split(" ")[0];
   if (en) {
-    return `Hi ${n}! Just a reminder that you have an appointment with Dr. Itzel Gallegos \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nYou can reach us on WhatsApp at ${TEL}. Could you confirm you'll be able to make it?`;
+    return `Hi ${n}! Just a reminder that you have an appointment with ${draEn(dra)} \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nYou can reach us on WhatsApp at ${TEL}. Could you confirm you'll be able to make it?`;
   }
-  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la Dra. Itzel Gallegos \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nImportante: puedes llamarnos o escribirnos por WhatsApp al ${TEL} \u{1F9B7} y consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
+  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la ${dra} \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nImportante: puedes llamarnos o escribirnos por WhatsApp al ${TEL} \u{1F9B7} y consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
 }
 
-function segundoAviso(nombre, cuando, limite, en) {
+function segundoAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
   const n = String(nombre || "").split(" ")[0];
   if (en) {
-    return `Hi ${n}, we still don't have your confirmation for your appointment with Dr. Itzel Gallegos.\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled. Just reply and you're set.`;
+    return `Hi ${n}, we still don't have your confirmation for your appointment with ${draEn(dra)}.\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled. Just reply and you're set.`;
   }
-  return `Hola ${n}, todavía no tengo tu confirmación para tu cita con la Dra. Itzel Gallegos.\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada. Con que me contestes por aquí queda lista.`;
+  return `Hola ${n}, todavía no tengo tu confirmación para tu cita con la ${dra}.\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada. Con que me contestes por aquí queda lista.`;
 }
 
 function avisoCancelada(nombre, cuando, en) {
@@ -100,7 +110,11 @@ async function avisar(waId, texto, cual, parametrosPlantilla, en = false, cita =
   }
   const plantilla = PLANTILLAS[cual];
   if (plantilla) {
-    await enviarPlantilla(waId, plantilla, parametrosPlantilla, en ? PLANTILLA_IDIOMA_EN : PLANTILLA_IDIOMA);
+    /* El quinto dato es el encabezado: la plantilla de cita agendada
+       lleva variable en el titulo. enviarPlantilla prueba con y sin el,
+       asi que mandarlo no estorba a las que no lo llevan. */
+    await enviarPlantilla(waId, plantilla, parametrosPlantilla,
+      en ? PLANTILLA_IDIOMA_EN : PLANTILLA_IDIOMA, cita ? draDe(cita) : null);
     chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
     await guardarChat(chat);
     return "plantilla";
@@ -166,8 +180,8 @@ export default async (req) => {
               44 h de anticipación, se salta este y va directo al segundo. */
         if (!cita.recordatorio_48_en && faltan <= h1 && faltan > h1 - 4) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
-          const via = await avisar(destino, primerAviso(cita.nombre, cuando, limite, en), "primero",
-            [String(cita.nombre || "").split(" ")[0], cuando], en, cita);
+          const via = await avisar(destino, primerAviso(cita.nombre, cuando, limite, en, draDe(cita)), "primero",
+            [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
@@ -184,8 +198,8 @@ export default async (req) => {
               algo que en un segundo se va a cancelar. */
         if (cita.estado === "pendiente" && !cita.recordatorio_24_en && faltan <= h2 && !yaVencio) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
-          const via = await avisar(destino, segundoAviso(cita.nombre, cuando, limite, en), "segundo",
-            [String(cita.nombre || "").split(" ")[0], cuando], en, cita);
+          const via = await avisar(destino, segundoAviso(cita.nombre, cuando, limite, en, draDe(cita)), "segundo",
+            [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
@@ -206,7 +220,7 @@ export default async (req) => {
             await agenda.cancelar(cita.id, "no confirmó antes del límite");
             hecho.canceladas++;
             await avisar(destino, avisoCancelada(cita.nombre, cuando, en), "liberada",
-              [String(cita.nombre || "").split(" ")[0], cuando], en).catch(() => {});
+              [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en).catch(() => {});
             await paraLaDoctora(destino, cita.nombre,
               `Se canceló sola la cita de ${cita.nombre} del ${cuando}: no confirmó antes del límite. Ese horario ya está libre.`);
           } else if (!cita.aviso_sin_confirmar_en) {
