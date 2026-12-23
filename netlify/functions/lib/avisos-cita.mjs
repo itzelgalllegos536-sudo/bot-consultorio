@@ -102,9 +102,29 @@ async function plantillaComoSea(destino, params, en, cuales = PLANTILLAS) {
 }
 
 /** Confirma al paciente. Devuelve 'texto' | 'plantilla' | 'no_se_pudo'. */
+/* De cual cita salio el ultimo aviso que le mandamos.
+   La confirmacion de cita nueva usa la MISMA plantilla con los botones
+   Confirmo y Reagendar que el recordatorio, asi que si no se anota,
+   cuando el paciente le pica no hay de donde saber a que cita le dijo
+   que si: con varias apartadas se cae al respaldo -la mas proxima- y
+   puede no ser la suya. El recordatorio ya lo anotaba; faltaba aqui. */
+async function anotaLaCita(destino, cita) {
+  if (!destino || !cita?.id) return;
+  try {
+    const chat = await leerChat(destino);
+    chat.citaDelAviso = { id: cita.id, fecha: cita.fecha, hora: cita.hora, ts: Date.now() };
+    if (!chat.nombre && cita.nombre) chat.nombre = cita.nombre;
+    await guardarChat(chat);
+  } catch (e) {
+    /* Anotarlo es una ayuda, no un requisito: si falla, el aviso sale igual. */
+    console.error("No pude anotar la cita del aviso:", e.message);
+  }
+}
+
 export async function confirmaAlPaciente(cita, { pagado = false, monto = null, moneda = "MXN" } = {}) {
   const destino = destinoDe(cita?.telefono);
   if (!destino) return "no_se_pudo";
+  await anotaLaCita(destino, cita);
 
   let en = false;
   try {
