@@ -223,7 +223,11 @@ const REGLAS_DEF = {
   recordatorio_1_horas: 48, recordatorio_2_horas: 24, cancela_sola: false,
   aprobar_antes: true, apartado_minutos: 30,
   pago_primera_vez_pct: 50, pago_reagenda: true, pago_conocidos: false,
-  pago_especialista: 1000,
+  /* El abono de una cita con especialista. El numero de verdad sale
+     del tipo de cita -anticipo_fijo, o anticipo_pct sobre su precio:
+     el 50% de una cita de 1,500 son los 750 que se piden-. Esto es
+     solo el respaldo, y decia 1000. */
+  pago_especialista: 750,
 };
 
 /* Las reglas se guardan en memoria para no pedirlas en cada llamada,
