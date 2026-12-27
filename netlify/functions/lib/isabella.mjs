@@ -15,7 +15,7 @@ const TOOLS = [
     description:
       "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda. " +
       "Cuando registres algo que necesita respuesta de la doctora, en 'pregunta' va LA PREGUNTA que ella tiene que contestarte, redactada para que la pueda resolver de un renglón: 'Rubi quiere agendar limpieza, ¿a qué hora la meto y cuánto le cobro?'. No un reporte de lo que pasó: una pregunta. Lo que ella conteste se lo mandas tú a la paciente, así que pregunta lo que de verdad te hace falta para poder contestarle. "
-      + "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando y que en un momento le contestas. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
+      + "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y, mientras contesta, tú sigues atendiendo lo demás. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando y que en un momento le contestas. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
       "Usa 'hoy_mismo' cuando pidan cita para hoy o para dentro de un rato: ahí SÍ le contestas 'déjame confirmarlo y te aviso en un momento', y ella decide si alcanza a atenderlos.",
     input_schema: {
       type: "object",
@@ -416,7 +416,7 @@ async function quienEspera() {
   let chats = [];
   try { chats = await listarChats(); } catch { return ""; }
   const esperando = chats
-    .filter((c) => c?.esperando?.pregunta && c.pausado)
+    .filter((c) => c?.esperando?.pregunta)
     .sort((a, b) => Number(a.esperando.desde || 0) - Number(b.esperando.desde || 0));
   if (!esperando.length) return "";
 
@@ -577,6 +577,9 @@ export async function responder(chat) {
     `Calendario: ${Array.from({ length: 14 }, (_, k) => agenda.sumaDias(agenda.hoyISO(), k)).map((f) => `${agenda.fechaEnPalabras(f)} = ${f}`).join("; ")}.\n` +
     (chat.elegido && Date.now() - Number(chat.elegido.ts || 0) < 60 * 60000
       ? `ACABA DE ESCOGER con el botón: ${agenda.fechaEnPalabras(chat.elegido.fecha)} a las ${agenda.horaEnPalabras(chat.elegido.hora)} (fecha ${chat.elegido.fecha}, hora ${chat.elegido.hora}). Sigue el paso 2 si aún no lo haces.\n` : "") +
+    (chat.esperando?.pregunta && Date.now() - Number(chat.esperando.desde || 0) < 24 * 60 * 60000
+      ? `PENDIENTE: ya le preguntaste a la doctora "${chat.esperando.pregunta}" y todavía no contesta. No lo vuelvas a registrar. Si la persona insiste en ESO, dile que en un momento se lo confirmas. ` +
+        `Todo lo demás lo atiendes normal; si quiere agendar, agéndala.\n` : "") +
     deDondeLlego(chat) +
     (await listaDePrecios(chat.paciente?.idioma === "en")) +
     (await ligaPorMandar(chat)) +

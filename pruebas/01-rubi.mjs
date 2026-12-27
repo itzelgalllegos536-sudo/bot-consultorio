@@ -36,7 +36,7 @@ juzga(/❓/.test(m.aDoctora.map(x=>x.texto).join("")), "el aviso trae una PREGUN
 juzga(/Contéstame aquí/.test(m.aDoctora.map(x=>x.texto).join("")), "y le dice que puede contestar ahí");
 const chat = await (await import("./blobs-falsos.mjs")).getStore({name:"chats"}).get("chat/5216645602556", {type:"json"});
 juzga(chat?.esperando?.pregunta, "quedó anotado el pendiente, con su hora");
-juzga(chat?.pausado === true, "la conversación quedó en pausa");
+juzga(!chat?.pausado, "y la conversación sigue: preguntar no es soltarla");
 const msjs = m.base.tablas.get("mensajes_v2") || [];
 juzga(msjs.some(x => x.direccion === "entrante"), "lo que dijo Rubi se copió a mensajes_v2");
 juzga(msjs.some(x => x.direccion === "saliente"), "lo que contestó Isabella también");

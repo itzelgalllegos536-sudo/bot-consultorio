@@ -112,6 +112,7 @@ export default async (req) => {
       chat.pausado = true;
       chat.esperando = null;
       chat.pausadoEn = Date.now();
+      chat.pausadoPor = "doctora";
       chat.actualizado = Date.now();
       await guardarChat(chat);
       await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", texto, chat.paciente?.id, "manual");

@@ -68,6 +68,7 @@ export default async (req) => {
       chat.esperando = null;
       chat.pausado = !contestoPregunta;
       chat.pausadoEn = contestoPregunta ? null : Date.now();
+      chat.pausadoPor = contestoPregunta ? null : "doctora";
       chat.sinLeer = false;
       await guardarChat(chat);
       await copiaEnSuBase(wa, chat.nombre, "saliente", texto, chat.paciente?.id, "manual");
@@ -77,6 +78,7 @@ export default async (req) => {
     if (b.accion === "pausar" || b.accion === "seguir") {
       chat.pausado = b.accion === "pausar";
       chat.pausadoEn = chat.pausado ? Date.now() : null;
+      chat.pausadoPor = chat.pausado ? "doctora" : null;
       if (!chat.pausado) { chat.esperando = null; chat.reanudadoEn = Date.now(); }
       await guardarChat(chat);
       return json({ ok: true, ...estadoDe(chat) });

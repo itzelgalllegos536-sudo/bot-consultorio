@@ -34,6 +34,19 @@ const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
    —porque la doctora no le había escrito en 24 h— el aviso se perdía
    sin que nadie lo supiera. Ahora usa la compartida, que cae al correo
    cuando el WhatsApp no se puede. */
+/* ¿La pausa es de las que si callan a Isabella? Las que traen dueño lo
+   dicen. Las de antes no: si la doctora escribio ahi, es de ella; si
+   no, manda el motivo que quedo en el ultimo aviso. */
+function pausaDeVerdad(chat) {
+  if (chat.pausadoPor) return true;
+  const ms = [...(chat.mensajes || [])].reverse();
+  const desde = Number(chat.pausadoEn || 0);
+  const suyo = ms.find((m) => m.de === "doctora");
+  if (suyo && desde && Math.abs(Number(suyo.ts || 0) - desde) < 60000) return true;
+  const motivo = ms.find((m) => m.pauso && !m.pauso.includes("en pausa"))?.pauso || [];
+  return !motivo.length || motivo.some((x) => x === "urgente" || x === "hablar_con_doctora");
+}
+
 const avisaADoctora = (texto) => avisaALaDoctora(texto);
 
 export default async (req, context) => {
@@ -473,6 +486,16 @@ async function atenderMensaje(msg, nombre) {
      va a olvidarse de despausar, y pasado un día es mejor que
      Isabella conteste a que el paciente siga hablándole a una pared. */
   const PAUSA_MAXIMA = 24 * 60 * 60 * 1000;
+  /* Preguntarle algo a la doctora no es lo mismo que soltar la platica.
+     Mientras ella contesta, Isabella sigue atendiendo todo lo demas: a
+     quien ya quiere agendar no se le deja en "en un momento". Solo se
+     calla de verdad si la doctora tomo la platica, si pidieron hablar
+     con ella o si es urgente. */
+  if (chat.pausado && !pausaDeVerdad(chat)) {
+    chat.pausado = false;
+    chat.pausadoEn = null;
+    chat.pausadoPor = null;
+  }
   if (chat.pausado) {
     /* Sin fecha = se pausó antes de que existiera este contador, o
        sea hace quién sabe cuánto. Esas se revivien de una vez: son
@@ -481,6 +504,7 @@ async function atenderMensaje(msg, nombre) {
     if (!desde || Date.now() - desde > PAUSA_MAXIMA) {
       chat.pausado = false;
       chat.pausadoEn = null;
+      chat.pausadoPor = null;
       chat.esperando = null;
       await avisaADoctora(
         `▶️ Isabella vuelve a contestarle a ${chat.nombre || "+" + waId}\n\n` +
@@ -579,8 +603,12 @@ async function atenderMensaje(msg, nombre) {
       );
     }
     if (paraLaDoctora.length) {
-      chat.pausado = true;
-      chat.pausadoEn = Date.now();
+      const sePausa = paraLaDoctora.some((x) => x.tipo === "urgente" || x.tipo === "hablar_con_doctora");
+      if (sePausa) {
+        chat.pausado = true;
+        chat.pausadoEn = Date.now();
+        chat.pausadoPor = "isabella";
+      }
       const urge = paraLaDoctora.some((x) => x.tipo === "urgente");
       const paraHoy = paraLaDoctora.some((x) => x.tipo === "hoy_mismo");
       const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;
@@ -612,7 +640,8 @@ async function atenderMensaje(msg, nombre) {
           ? `\n\nLe dije que ibas a confirmar y me quedo esperando. ` +
             `Si la aceptas, dime a qué hora y cuánto le cobro: yo le mando ` +
             `la confirmación con la liga de pago.`
-          : `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`)
+          : sePausa ? `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`
+          : `\n\nMientras me dices, sigo atendiendo lo demás que pregunte.`)
       );
     }
     /* ── AL PACIENTE NUNCA SE LE DEJA EN SILENCIO ──────────────

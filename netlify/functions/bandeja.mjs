@@ -81,6 +81,7 @@ export default async (req) => {
         // Cuando la doctora contesta, Isabella se pausa en ese chat
         chat.pausado = true;
         chat.pausadoEn = Date.now();
+        chat.pausadoPor = "doctora";
         await guardarChat(chat);
         return json({ ok: true });
       }
@@ -88,6 +89,7 @@ export default async (req) => {
       if (b.accion === "pausar") {
         chat.pausado = !!b.pausado;
         chat.pausadoEn = chat.pausado ? Date.now() : null;
+        chat.pausadoPor = chat.pausado ? "doctora" : null;
         await guardarChat(chat);
         return json({ ok: true, pausado: chat.pausado });
       }

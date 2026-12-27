@@ -930,6 +930,7 @@ async function corre(nombre, a, quien, ctx) {
         if (chat && Array.isArray(chat.mensajes) && chat.mensajes.length) {
           chat.pausado = false;
           chat.pausadoEn = null;
+          chat.pausadoPor = null;
           chat.esperando = null;
           chat.reanudadoEn = Date.now();
           await guardarChat(chat);
@@ -962,6 +963,7 @@ async function corre(nombre, a, quien, ctx) {
            cosas juntas, que es lo que se olvidaba hacer a mano */
         chat.pausado = false;
         chat.pausadoEn = null;
+        chat.pausadoPor = null;
         chat.esperando = null;
         chat.reanudadoEn = Date.now();
         await guardarChat(chat);

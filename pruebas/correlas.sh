@@ -2,7 +2,7 @@
 # Corre todas las conversaciones de prueba. Nada sube si una falla.
 cd "$(dirname "$0")/.."
 fallo=0
-for f in pruebas/0[1-46789]*.mjs pruebas/11-*.mjs; do
+for f in pruebas/0[1-46789]*.mjs pruebas/1[12]-*.mjs; do
   echo "═══════════ $(basename "$f" .mjs) ═══════════"
   # el codigo de salida se lee del nodo, no del tail: con la tuberia
   # PIPESTATUS se perdia y se daba el visto bueno con pruebas en rojo
