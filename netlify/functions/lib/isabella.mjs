@@ -85,7 +85,7 @@ const TOOLS = [
   {
     name: "apartar_cita",
     description:
-      "Aparta uno de los horarios que te dio horarios_disponibles. Queda como solicitud: la doctora la confirma. Úsala solo cuando la persona haya escogido un horario y te haya dado su nombre completo.",
+      "Aparta uno de los horarios que te dio horarios_disponibles. Queda como solicitud y después se confirma. Úsala solo cuando la persona haya escogido un horario y te haya dado su nombre completo.",
     input_schema: {
       type: "object",
       properties: {
@@ -256,10 +256,10 @@ async function ejecutar(nombre, args, chat, avisos) {
         /* La liga se le manda AQUI MISMO. Antes se le prometia que
            la doctora se la mandaba y nadie se la mandaba nunca. */
         nota: !pagaAnticipo
-          ? "Dile que queda apartada y que la doctora se la confirma por aquí."
+          ? "Dile que queda apartada y que se la confirman por aquí. En plural, sin nombrar a la doctora."
           : liga
             ? `Queda apartada. Dale la liga TAL CUAL viene en liga_de_pago, en el mismo mensaje, y dile que al pagar ${dinero} queda fija. Nada de "la doctora te la manda": la liga ya la tienes.`
-            : `Queda apartada. NO hay liga todavía, así que dile sólo que la doctora se la manda por aquí para dejarla fija. No inventes una liga.`,
+            : `Queda apartada. NO hay liga todavía: dile que después le mandan la liga por aquí para dejarla fija. Así, "le mandamos", nunca "la doctora te la manda". Y no inventes una liga.`,
       });
     }
   } catch (e) {

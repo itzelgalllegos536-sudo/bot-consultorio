@@ -658,7 +658,7 @@ async function atenderMensaje(msg, nombre) {
   } catch (e) {
     console.error("Isabella falló", e);
     const disculpa =
-      "Gracias por escribir 🙂 En este momento no puedo responder, pero la doctora te contesta en cuanto pueda.";
+      "Gracias por escribir 🙂 En este momento no puedo responder, pero te contestamos en cuanto podamos.";
     try {
       await enviarTexto(waId, disculpa);
       chat.mensajes.push({ de: "isabella", texto: disculpa, ts: Date.now() });
