@@ -242,8 +242,8 @@ export async function correoDe(cita) {
   const suyo = String(cita?.email || "").trim();
   if (suyo || !cita?.paciente_id) return suyo;
   try {
-    const [p] = await agenda.sbGet("pacientes_v2", `id=eq.${cita.paciente_id}&select=correo&limit=1`);
-    return String(p?.correo || "").trim();
+    const [p] = await agenda.sbGet("pacientes_v2", `id=eq.${cita.paciente_id}&select=email&limit=1`);
+    return String(p?.email || "").trim();
   } catch { return ""; }
 }
 

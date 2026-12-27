@@ -21,6 +21,7 @@
 // Variables en Netlify: las que ya usan mensaje.mjs y los avisos de
 // cita (SB_URL, SB_KEY, WA_*, las del correo). Ninguna nueva.
 
+import { sesionDe } from "./lib/sesion.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { confirmaAlPaciente, correoAlPaciente } from "./lib/avisos-cita.mjs";
 
@@ -44,21 +45,8 @@ const json = (data, status = 200) =>
 
 /* De verdad hay una sesion abierta del portal? Se lo preguntamos a
    Supabase: si el token no sirve, contesta 401 y aqui no se manda nada. */
-async function quienEs(req) {
-  const auth = req.headers.get("authorization") || "";
-  const token = auth.replace(/^Bearer\s+/i, "").trim();
-  if (!token || !SB_URL || !SB_KEY) return null;
-  try {
-    const r = await fetch(`${SB_URL}/auth/v1/user`, {
-      headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) return null;
-    const u = await r.json();
-    return u?.id ? u : null;
-  } catch (e) {
-    return null;
-  }
-}
+/* con sesion Y con perfil dado de alta: ver lib/sesion.mjs */
+const quienEs = sesionDe;
 
 export default async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -96,10 +84,10 @@ export default async (req) => {
     try {
       const [p] = await agenda.sbGet(
         "pacientes_v2",
-        `id=eq.${encodeURIComponent(cita.paciente_id)}&select=nombre,apellidos,telefono,correo&limit=1`
+        `id=eq.${encodeURIComponent(cita.paciente_id)}&select=nombre,apellidos,telefono,email&limit=1`
       );
       if (p) {
-        if (!cita.email && p.correo) cita.email = p.correo;
+        if (!cita.email && p.email) cita.email = p.email;
         if (!cita.telefono && p.telefono) cita.telefono = p.telefono;
         if (!cita.nombre) cita.nombre = agenda.nombreDe(p);
       }

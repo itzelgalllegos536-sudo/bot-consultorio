@@ -14,6 +14,9 @@
 // Variables en Netlify (ya están todas menos ninguna nueva):
 //   SB_URL, SB_KEY, WA_PHONE_ID, WA_TOKEN, WA_TEMPLATE_RECORDATORIO
 
+import { copiaEnSuBase } from "./lib/espejo.mjs";
+import { destinoWa } from "./lib/telefono.mjs";
+import { sesionDe } from "./lib/sesion.mjs";
 import {
   leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta,
 } from "./lib/comun.mjs";
@@ -81,31 +84,8 @@ const json = (data, status = 200) =>
 
 /* ¿De verdad hay una sesión abierta del portal? Se lo preguntamos a
    Supabase: si el token no sirve, contesta 401 y aquí no se manda nada. */
-async function quienEs(req) {
-  const auth = req.headers.get("authorization") || "";
-  const token = auth.replace(/^Bearer\s+/i, "").trim();
-  if (!token || !SB_URL || !SB_KEY) return null;
-  try {
-    const r = await fetch(`${SB_URL}/auth/v1/user`, {
-      headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` },
-    });
-    if (!r.ok) return null;
-    const u = await r.json();
-    return u?.id ? u : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-/* 10 dígitos de México → 52##########; los de EE. UU. ya traen su 1. */
-function waDe(tel) {
-  const d = String(tel || "").replace(/\D/g, "");
-  if (!d) return "";
-  if (d.length === 10) return "52" + d;
-  if (d.length === 11 && d[0] === "1") return d;
-  if (d.length === 12 && d.slice(0, 2) === "52") return d;
-  return d;
-}
+/* con sesion Y con perfil dado de alta: ver lib/sesion.mjs */
+const quienEs = sesionDe;
 
 export default async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
@@ -117,7 +97,7 @@ export default async (req) => {
   let b;
   try { b = await req.json(); } catch (e) { return json({ error: "Falta el cuerpo" }, 400); }
 
-  const wa = waDe(b.wa || b.telefono);
+  const wa = await destinoWa(b.wa || b.telefono);
   const texto = String(b.texto || "").trim();
   if (!wa) return json({ error: "Falta el teléfono" }, 400);
   if (!texto) return json({ error: "Escribe un mensaje" }, 400);
@@ -130,9 +110,11 @@ export default async (req) => {
       chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
       // Si la doctora escribe, Isabella se hace a un lado en ese chat
       chat.pausado = true;
+      chat.esperando = null;
       chat.pausadoEn = Date.now();
       chat.actualizado = Date.now();
       await guardarChat(chat);
+      await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", texto, chat.paciente?.id, "manual");
       return json({ ok: true, como: "texto" });
     }
 
@@ -146,6 +128,7 @@ export default async (req) => {
       chat.mensajes.push({ de: "doctora", texto, ts: Date.now() });
       chat.actualizado = Date.now();
       await guardarChat(chat);
+      await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", texto, chat.paciente?.id, "manual");
       return json({ ok: true, como: "plantilla", plantilla: usada.nombre, idioma: usada.idioma });
     }
 

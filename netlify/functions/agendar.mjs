@@ -292,7 +292,7 @@ export default async (req) => {
             nombre: partes[0] || nombre,
             apellidos: partes.length > 1 ? partes.slice(1).join(" ") : null,
             telefono,
-            correo: a.email ? String(a.email).slice(0, 120) : null,
+            email: a.email ? String(a.email).slice(0, 120) : null,
             /* El idioma sale de en que idioma estaba la pagina cuando
                la lleno: es el unico dato de idioma que hay de el. */
             idioma: en ? "en" : "es",
@@ -346,7 +346,7 @@ export default async (req) => {
       /* el correo vive en el expediente: citas_v2 no tiene esa columna, y
          mandarlo aqui tiraba el guardado completo del cobro */
       if (a.email && yo.paciente_id)
-        await agenda.sbPatch("pacientes_v2", `id=eq.${yo.paciente_id}&correo=is.null`, { correo: String(a.email).slice(0, 120) })
+        await agenda.sbPatch("pacientes_v2", `id=eq.${yo.paciente_id}&email=is.null`, { email: String(a.email).slice(0, 120) })
           .catch((e) => console.error("No pude guardar el correo:", e.message));
       /* La aseguranza solo la pregunta la página en inglés: son los que
          cruzan de San Diego con PPO. Se pega a las notas en vez de

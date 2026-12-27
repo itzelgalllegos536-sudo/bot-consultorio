@@ -1021,7 +1021,7 @@ async function corre(nombre, a, quien, ctx) {
         nombre: a.nombre,
         apellidos: a.apellidos || null,
         telefono: a.telefono || null,
-        correo: a.correo || null,
+        email: a.correo || null,
         fecha_nacimiento: a.nacimiento || null,
         idioma: a.idioma || "es",
         tiene_seguro: !!a.aseguradora,

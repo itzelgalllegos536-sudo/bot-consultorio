@@ -120,12 +120,27 @@ async function revisaRecordatorios() {
   return true;
 }
 
+/* La copia de la agenda en Google. El portal anota como le fue en cada
+   vuelta; si lleva mas de dos horas sin poder, ella lo tiene que saber:
+   estaria viendo una agenda vieja en el telefono. */
+async function revisaCalendario() {
+  const [f] = await agenda.sbGet("config_v2", "key=eq.google_agenda_estado&select=value&limit=1");
+  if (!f?.value) return true;                       // no lo ha conectado
+  const e = JSON.parse(f.value);
+  const hace = Date.now() - Date.parse(e.ok ? e.en : e.desde || e.en || 0);
+  if (e.ok === false && (e.reconectar || hace > 2 * 36e5))
+    throw new Error(e.reconectar ? "se desconectó: vuelve a conectarlo en Configuración" : e.porque || "no se está actualizando");
+  if (e.ok && hace > 2 * 36e5) throw new Error("lleva más de 2 horas sin actualizarse");
+  return true;
+}
+
 const QUE_REVISA = [
   ["la base de datos", revisaBase],
   ["WhatsApp", revisaWhatsApp],
   ["Isabella (API de Claude)", revisaClaude],
   ["la página de citas", revisaAgenda],
   ["los recordatorios", revisaRecordatorios],
+  ["Google Calendar", revisaCalendario],
 ];
 
 /* El estado de la vuelta pasada vive en config_v2, para saber qué ya
@@ -172,7 +187,9 @@ export default async () => {
   if (cayeron.length) {
     await avisaALaDoctora(
       `🔴 Algo se cayó\n\n${cayeron.map((x) => `· ${x}`).join("\n")}\n\n` +
-        `Mientras esté así, puede que los pacientes no reciban respuesta.`
+        (cayeron.every((x) => x.startsWith("Google Calendar"))
+          ? `Tu agenda del portal está bien; lo que puede estar atrasado es lo que ves en Google.`
+          : `Mientras esté así, puede que los pacientes no reciban respuesta.`)
     );
   }
   if (revivieron.length) {
