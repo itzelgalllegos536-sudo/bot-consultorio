@@ -57,7 +57,10 @@ export function claseDe(nombre) {
   if (!n || /especialista|specialist|virtual|paquete|package|profunda|deep/.test(n)) return null;
   if (/limpieza|profilaxis|cleaning/.test(n)) return "limpieza";
   if (/valoracion|primera (vez|visita)|diagnostico|first|check-?up/.test(n)) return "primera";
-  if (/revision|seguimiento|control|follow/.test(n)) return "seguimiento";
+  /* el control mensual de ortodoncia no es la consulta de $200: tiene
+     su propio costo en el plan */
+  if (/revision|seguimiento|control|follow/.test(n))
+    return /ortodon|bracket|alineador|retenedor/.test(n) ? null : "seguimiento";
   if (/consult/.test(n)) return "primera";
   return null;
 }

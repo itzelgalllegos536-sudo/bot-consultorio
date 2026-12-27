@@ -54,7 +54,11 @@ export async function cobroPendiente(cita) {
   if (!cita?.id) return null;
   if (String(cita.pago_estado || "") === "pagado") return null;
   if (/cancelada|no_asistio|completada/.test(String(cita.estado || ""))) return null;
-  const esDeLasTres = Boolean(claseDe(cita.tratamiento)) && cita.doctora !== "karina";
+  /* La cuenta de Clip es de la Dra. Itzel: a las citas de la Dra. Karina
+     no se les manda liga nunca. Con ella solo van las confirmaciones, a
+     su nombre. */
+  if (String(cita.doctora || "").toLowerCase() === "karina") return null;
+  const esDeLasTres = Boolean(claseDe(cita.tratamiento));
   if (!cita.pago_requerido && !esDeLasTres) return null;
 
   let monto = Number(cita.pago_monto) || 0;

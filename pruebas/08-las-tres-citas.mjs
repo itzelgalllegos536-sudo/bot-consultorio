@@ -46,7 +46,20 @@ const { cobroPendiente }=await import("../netlify/functions/lib/cobro.mjs");
 const cobra=async(id)=>cobroPendiente(citas().find(c=>c.id===id));
 juzga((await cobra("portal-consulta"))?.monto===300,"consulta puesta desde el portal: también lleva liga");
 juzga((await cobra("portal-resina"))===null,"una resina del portal no se cobra sola");
-juzga((await cobra("karina"))===null,"las de Karina no se tocan");
+juzga((await cobra("karina"))===null,"a las citas de Karina no se les manda liga: la cuenta de Clip no es suya");
+const ck=citas().find(c=>c.id==="karina"); Object.assign(ck,{pago_requerido:true,pago_monto:300}); juzga((await cobroPendiente(ck))===null,"ni aunque la cita diga que se cobra");
+await getStore({name:"chats"}).setJSON("chat/5216647770007",{wa_id:"5216647770007",nombre:"",mensajes:[],avisos:[],ultimoMensajePaciente:Date.now()});
+const { confirmaAlPaciente }=await import("../netlify/functions/lib/avisos-cita.mjs"); await confirmaAlPaciente(ck);
+const dk=m.aPacientes.filter(x=>x.a==="5216647770007").at(-1)?.texto||""; console.log("── confirmación de Karina ──\n"+dk+"\n");
+juzga(/Dra\. Karina Castro/.test(dk)&&!/Itzel|clip|pago/i.test(dk),"su confirmación va a nombre de ella y sin cobro");
+citas().push(cita("k-control","Control de ortodoncia","6647770010",{hora:"08:00"}));
+juzga((await cobra("k-control"))===null,"el control mensual de ortodoncia no se cobra como seguimiento");
+const { candidatos }=await import("../netlify/functions/lib/agenda.mjs"); const { olvidaReglas }=await import("../netlify/functions/lib/agenda.mjs");
+const antesB=(await candidatos({duracion:60,doctora:"karina"})).opciones.filter(o=>o.fecha===DIA).length;
+base.set("agenda_bloqueos_v2",[{id:"b1",fecha:DIA,todo_el_dia:true,doctora:null,duro:true}]); olvidaReglas();
+const k=(await candidatos({duracion:60,doctora:"karina"})).opciones.filter(o=>o.fecha===DIA).length, i=(await candidatos({duracion:60})).opciones.filter(o=>o.fecha===DIA).length;
+base.set("agenda_bloqueos_v2",[]); olvidaReglas();
+juzga(antesB>0&&k===0&&i===0,"un día bloqueado sin nombre cierra la agenda de las dos");
 
 /* salio la plantilla y contesta con sus palabras, sin boton */
 citas().push(cita("aviso","Limpieza","6647770008",{hora:"18:00"}));
