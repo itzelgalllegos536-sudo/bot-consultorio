@@ -358,10 +358,10 @@ export async function citaPorId(id) {
 }
 
 /** Hora a la que el paciente ya no puede confirmar */
-export function limiteEnPalabras(cita, reglas) {
+export function limiteEnPalabras(cita, reglas, en = false) {
   // La regla quedó pareja: 12 horas antes de la cita, sea de mañana o de tarde.
   const h = Number(reglas.limite_horas_antes) || 12;
-  return `${h} horas antes de tu cita`;
+  return en ? `${h} hours before your appointment` : `${h} horas antes de tu cita`;
 }
 
 export async function confirmar(id) {

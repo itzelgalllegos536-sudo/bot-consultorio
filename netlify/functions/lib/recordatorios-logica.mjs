@@ -1,9 +1,9 @@
 // Los recordatorios de citas. Esto es lo que hoy hace Confirmafy.
 //
 // Corre solo cada hora. En cada vuelta revisa las citas de los próximos días y:
-//   · 48 h antes  → manda el primer recordatorio
-//   · 24 h antes  → si no ha confirmado, manda el segundo avisando que su
-//                   lugar se abre para alguien más si no confirma
+//   · 2 días antes, desde las 9 am → manda el primer recordatorio
+//   · 1 día antes, desde las 9 am  → si no ha confirmado, manda el segundo,
+//                   con su liga de pago si WhatsApp deja escribirle
 //   · pasado el límite → NO cancela sola: te deja el pendiente en la
 //                        bandeja para que tú decidas. (Si prendes
 //                        cancela_sola en las reglas, vuelve a cancelar.)
@@ -28,6 +28,7 @@ import {
 import * as agenda from "./agenda.mjs";
 import { destinoWa } from "./telefono.mjs";
 import { copiaEnSuBase } from "./espejo.mjs";
+import { cobroPendiente, enDinero } from "./cobro.mjs";
 import { avisaALaDoctora } from "./avisos-cita.mjs";
 
 /* UNA sola logica. Habia dos copias: la programada traia la suya y los
@@ -79,6 +80,15 @@ function segundoAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
     return `Hi ${n}, we still don't have your confirmation for your appointment with ${draEn(dra)}.\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled. Just reply and you're set.`;
   }
   return `Hola ${n}, todavía no tengo tu confirmación para tu cita con la ${dra}.\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada. Con que me contestes por aquí queda lista.`;
+}
+
+/* El recordatorio que ya lleva su liga: pagar es confirmar. */
+function conLiga(nombre, cuando, limite, en, dra, { liga, monto, moneda }) {
+  const n = String(nombre || "").split(" ")[0];
+  if (en) {
+    return `Hi ${n}! This is a reminder of your appointment with ${draEn(dra)} on ${cuando}.\n\nYour appointment is confirmed with your advance payment of ${enDinero(monto, moneda)}. You can pay here:\n${liga}\n\nIf we don't receive it ${limite}, your appointment will be considered cancelled. If you have any questions, just reply here.`;
+  }
+  return `Hola ${n}, te recordamos tu cita con la ${dra} el ${cuando}.\n\nTu cita se confirma con el pago por adelantado de ${enDinero(monto, moneda)}. Puedes realizarlo aquí:\n${liga}\n\nSi no lo recibimos ${limite}, tu cita se considerará cancelada. Cualquier duda, escríbenos por aquí.`;
 }
 
 function avisoCancelada(nombre, cuando, en) {
@@ -151,7 +161,7 @@ function esHoraDeEscribir() {
   const h = Number(new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Tijuana", hour: "2-digit", hourCycle: "h23",
   }).format(new Date()));
-  return h >= Number(process.env.AVISOS_DESDE ?? 8) && h < Number(process.env.AVISOS_HASTA ?? 21);
+  return h >= Number(process.env.AVISOS_DESDE ?? 9) && h < Number(process.env.AVISOS_HASTA ?? 21);
 }
 
 export async function correr(req) {
@@ -177,8 +187,8 @@ export async function correr(req) {
     const idiomas = await agenda.idiomasPorTelefono();
     const ahora = Date.now();
     const deDia = esHoraDeEscribir();
-    const h1 = Number(reglas.recordatorio_1_horas || 48);
-    const h2 = Number(reglas.recordatorio_2_horas || 24);
+    const hoy = agenda.hoyISO(), manana = agenda.sumaDias(hoy, 1), pasado = agenda.sumaDias(hoy, 2);
+    const salieron = [];
 
     for (const cita of citas) {
       const waId = agenda.diezDigitos(cita.telefono);
@@ -197,14 +207,12 @@ export async function correr(req) {
       const yaVencio = ahora > limiteMs;
 
       try {
-        /* 1 · el primero, 48 h antes.
-              La plantilla dice "en 2 dias", asi que solo sale mientras
-              eso sea cierto en el calendario. Antes la ventana era de
-              cuatro horas y una cita apartada ya adentro se quedaba
-              sin aviso. Si la cita es mañana, le toca el segundo. */
-        if (deDia && !cita.recordatorio_48_en && faltan <= h1 && faltan > h2 &&
-            cita.fecha >= agenda.sumaDias(agenda.hoyISO(), 2)) {
-          const limite = agenda.limiteEnPalabras(cita, reglas);
+        /* Salen en la mañana, desde las 9, contando dias y no horas: asi
+           una cita de la tarde se recuerda igual de temprano que una de
+           la mañana. Si a las 9 algo fallo, se intenta en las siguientes.
+           1 · dos dias antes. */
+        if (deDia && !cita.recordatorio_48_en && cita.fecha === pasado) {
+          const limite = agenda.limiteEnPalabras(cita, reglas, en);
           const { via, porque } = await intenta(destino, primerAviso(cita.nombre, cuando, limite, en, draDe(cita)), "primero",
             [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
@@ -219,21 +227,36 @@ export async function correr(req) {
           continue;
         }
 
-        /* 2 · el segundo, 24 h antes, solo a quien no ha confirmado.
-              Si el límite ya pasó no se manda: sería pedirle que confirme
-              algo que en un segundo se va a cancelar. */
-        if (deDia && cita.estado === "pendiente" && !cita.recordatorio_24_en && faltan <= h2 && !yaVencio) {
-          const limite = agenda.limiteEnPalabras(cita, reglas);
-          const { via, porque } = await intenta(destino, segundoAviso(cita.nombre, cuando, limite, en, draDe(cita)), "segundo",
+        /* 2 · un dia antes, solo a quien no ha confirmado. Si se puede
+              escribir libre, va de una vez con su liga de pago; si no, sale
+              la plantilla y la liga va cuando conteste. A quien acaba de
+              agendar no se le recuerda lo que acaba de hacer. */
+        const recien = ahora - Date.parse(cita.created_at || 0) < 3 * HORA;
+        if (deDia && cita.estado === "pendiente" && !cita.recordatorio_24_en && cita.fecha <= manana && !yaVencio && !recien) {
+          const limite = agenda.limiteEnPalabras(cita, reglas, en);
+          let cobro = null;
+          if (ventanaAbierta(await leerChat(destino)))
+            cobro = await cobroPendiente(cita).catch((e) => { console.error("Liga del recordatorio:", e.message); return { falta: "liga" }; });
+          /* al buscar su liga pudo salir que ya habia pagado */
+          if (!cobro && cita.pago_estado === "pendiente") {
+            const [ya] = await agenda.sbGet("citas_v2", `id=eq.${cita.id}&select=estado,pago_estado&limit=1`);
+            if (ya && (ya.pago_estado === "pagado" || ya.estado !== "pendiente")) continue;
+          }
+          const texto = cobro?.liga
+            ? conLiga(cita.nombre, cuando, limite, en, draDe(cita), cobro)
+            : (cita.recordatorio_48_en ? segundoAviso : primerAviso)(cita.nombre, cuando, limite, en, draDe(cita));
+          const { via, porque } = await intenta(destino, texto, "segundo",
             [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
-              `${cita.nombre} no ha confirmado su cita del ${cuando} y no le llegó el segundo recordatorio. ${porque}.`,
+              `${cita.nombre} no ha confirmado su cita del ${cuando} y no le llegó su recordatorio. ${porque}.`,
               `${cita.id}:segundo`);
           } else {
             hecho.segundo++;
             await agenda.marcarRecordatorio(cita.id, 2);
+            salieron.push(`${cita.nombre} · ${cuando}` + (cobro?.liga ? `\n   Con su liga de ${enDinero(cobro.monto, cobro.moneda)}`
+              : cobro?.falta ? "\n   \u26A0\uFE0F Su liga de pago no salió, mándasela tú" : ""));
           }
         }
 
@@ -266,6 +289,8 @@ export async function correr(req) {
           `${cita.id}:error`).catch(() => {});
       }
     }
+    if (salieron.length)
+      await avisaALaDoctora(`\u23F0 Recordatorios de mañana\n\n${salieron.map((x) => `· ${x}`).join("\n")}`).catch(() => {});
   } catch (e) {
     console.error("Recordatorios falló:", e.message);
     return json({ error: e.message, hecho }, 500);
