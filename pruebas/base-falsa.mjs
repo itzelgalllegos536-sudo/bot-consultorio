@@ -28,7 +28,7 @@ export function creaBase(semilla = {}) {
       case "is":   return val === "true" ? v === true : val === "false" ? v === false : v == null;
       case "not":  return !cumple(fila, campo, resto.join("."));
       case "ilike": {
-        const re = new RegExp("^" + val.replace(/[.*+?^${}()|[\]\\]/g, (m) => m === "*" ? ".*" : "\\" + m).replace(/\*/g, ".*") + "$", "i");
+        const re = new RegExp("^" + val.replace(/[.*+?^${}()|[\]\\]/g, (m) => m === "*" ? ".*" : "\\" + m) + "$", "i");
         return re.test(String(v ?? ""));
       }
       case "in":   return val.replace(/[()]/g, "").split(",").includes(String(v));

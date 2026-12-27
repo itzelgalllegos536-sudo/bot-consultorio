@@ -21,53 +21,60 @@ const vistoBonito = (o, en = false) => ({
   cuando: `${agenda.fechaEnPalabras(o.fecha, en)} ${en ? "at" : "a las"} ${agenda.horaEnPalabras(o.hora)}`,
 });
 
+const MAX_VISTOS = 9;   // tres rondas: más ya es enseñar la agenda
+
+/* Devuelve { opciones, duracion } y, según el caso:
+     exacta    pidió una hora y sí se puede
+     fuera     pidió una hora en la que no se atiende
+     consulta  no hay cómo ofrecérselo: lo decide la doctora
+     sinDia    ese día no se puede; las opciones son de otros */
 export async function horariosPara({
-  chat = null, tipo = "", duracion = null, franja = "cualquiera",
-  fecha = null, hora = null, mas = false, en = false, doctora = "itzel",
+  chat = null, tipo = "", duracion = null, franja = "cualquiera", fecha = null, hora = null,
+  sinDias = [], mas = false, en = false, doctora = "itzel", revisa = null,
 } = {}) {
   const t = tipo ? await buscaTipo({ nombre: tipo }).catch(() => null) : null;
   const dura = Number(duracion) || t?.duracion_min || null;
-  const args = { duracion: dura, franja, doctora };
-  const { opciones: todos } = await agenda.candidatos(args);
+  const args = { duracion: dura, franja, doctora, sinDias };
+  const da = (l, x = {}) => ({ opciones: l.map((o) => vistoBonito(o, en)), duracion: dura, ...x });
+  const { opciones: todos, reglas } = await agenda.candidatos({ duracion: dura, doctora });
   const libre = (o) => todos.some((x) => x.fecha === o.fecha && x.hora === o.hora);
+  if (revisa) return da(revisa.filter(libre));
 
+  if (fecha && hora) {
+    const h = agenda.horarioDe(fecha, reglas);
+    const [hh, mm] = hora.split(":").map(Number), m = hh * 60 + (mm || 0);
+    if (!h || m < h.abre || m >= h.cierra) return da(await agenda.repartidos(args), { fuera: true });
+    const si = await agenda.conviene({ ...args, franja: "cualquiera", fecha, hora });
+    return si ? { exacta: vistoBonito(si, en), opciones: [], duracion: dura } : da([], { consulta: true });
+  }
   if (fecha) {
-    const delDia = todos.filter((o) => o.fecha === fecha).sort((a, b) => a.hora.localeCompare(b.hora));
-    const exacta = hora ? delDia.find((o) => o.hora === hora) : null;
-    if (exacta) return { exacta: vistoBonito(exacta, en), opciones: [], duracion: dura };
-    /* si el dia tiene muchas, se reparten: temprano, medio dia y tarde */
-    const paso = Math.max(1, Math.ceil(delDia.length / 9));
-    const salen = delDia.filter((_, i) => i % paso === 0).slice(0, 9);
-    if (salen.length) return { opciones: salen.map((o) => vistoBonito(o, en)), noHabia: Boolean(hora), duracion: dura };
+    const dos = await agenda.deUnDia({ ...args, fecha });
+    return dos.length ? da(dos) : da(await agenda.repartidos(args), { sinDia: true });
   }
 
-  const dias = await agenda.porDia({ ...args, porDia: 2, maxDias: 6 });
-  const lista = dias.flatMap((d) => d.horas);
-  const previos = (chat?.ofrecidos?.duracion === dura && Date.now() - Number(chat.ofrecidos.ts || 0) < 24 * 36e5)
-    ? chat.ofrecidos.lista.filter(libre) : [];
-
+  const antes = chat?.ofrecidos?.v === 2 && chat.ofrecidos.duracion === dura && Date.now() - Number(chat.ofrecidos.ts || 0) < 24 * 36e5
+    ? chat.ofrecidos : null;
   if (mas) {
-    const nuevos = lista.filter((o) => !previos.some((p) => p.fecha === o.fecha && p.hora === o.hora));
-    return { opciones: (nuevos.length ? nuevos : lista).slice(0, 9).map((o) => vistoBonito(o, en)), duracion: dura };
+    const vistos = antes?.vistos || [];
+    if (vistos.length >= MAX_VISTOS) return da([], { consulta: true });
+    const l = await agenda.repartidos({ ...args, fuera: vistos, yaVistos: vistos.map((o) => o.fecha) });
+    return l.length ? da(l) : da([], { consulta: true });
   }
-  if (franja === "cualquiera" && previos.length >= 2)
-    return { opciones: previos.slice(0, 3).map((o) => vistoBonito(o, en)), duracion: dura };
-
-  /* tres: las dos del dia mas proximo y una del siguiente. Si pidio
-     mañana o tarde, una de cada dia. */
-  const salen = [];
-  if (franja === "cualquiera") {
-    for (const d of dias) for (const o of d.horas) if (salen.length < 3) salen.push(o);
-  } else {
-    for (const d of dias) if (d.horas[0] && salen.length < 3) salen.push(d.horas[0]);
-  }
-  return { opciones: salen.map((o) => vistoBonito(o, en)), duracion: dura };
+  /* si vuelve a preguntar, los mismos: dos listas distintas confunden */
+  const siguen = (antes?.lista || []).filter(libre);
+  if (franja === "cualquiera" && !sinDias.length && siguen.length >= 2) return da(siguen);
+  return da(await agenda.repartidos(args));
 }
 
-/** Se anota lo que se le ofrecio, para no salirle luego con otra lista. */
-export function anotaOfrecidos(chat, opciones, duracion) {
+/** Se anota lo que se le ofreció: para no salirle luego con otra lista
+ *  y para saber a quién darle seguimiento si no contesta. */
+export function anotaOfrecidos(chat, opciones, duracion, { en = false } = {}) {
   if (!opciones?.length) return;
-  chat.ofrecidos = { ts: Date.now(), duracion: duracion ?? null, lista: opciones.map(({ fecha, hora }) => ({ fecha, hora })) };
+  const lista = opciones.map(({ fecha, hora }) => ({ fecha, hora }));
+  const antes = chat.ofrecidos?.v === 2 && Date.now() - Number(chat.ofrecidos.ts || 0) < 24 * 36e5 ? chat.ofrecidos : null;
+  const ya = antes?.vistos || [];
+  chat.ofrecidos = { v: 2, ts: Date.now(), duracion: duracion ?? null, lista, en: Boolean(en), seguido: antes?.seguido || null,
+    vistos: [...ya, ...lista.filter((o) => !ya.some((x) => x.fecha === o.fecha && x.hora === o.hora))] };
 }
 
 /** Como queda escrito en la platica y en la bandeja. */

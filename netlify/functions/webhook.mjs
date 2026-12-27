@@ -12,6 +12,7 @@ import {
 import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
 import { conOpciones } from "./lib/horarios.mjs";
+import { decide, porEnsenar, vista } from "./lib/borrador.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
@@ -45,6 +46,15 @@ function pausaDeVerdad(chat) {
   if (suyo && desde && Math.abs(Number(suyo.ts || 0) - desde) < 60000) return true;
   const motivo = ms.find((m) => m.pauso && !m.pauso.includes("en pausa"))?.pauso || [];
   return !motivo.length || motivo.some((x) => x === "urgente" || x === "hablar_con_doctora");
+}
+
+/* Le escribe a ella, con botones si hay algo que aprobar, y lo guarda. */
+async function dileALaDoctora(chat, waId, { texto, botones }) {
+  if (botones?.length) await enviarOpciones(waId, texto, botones);
+  else await enviarTexto(waId, texto);
+  chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+  await guardarChat(chat);
+  await copiaEnSuBase(waId, chat.nombre, "salida", texto, chat.paciente?.id);
 }
 
 const avisaADoctora = (texto) => avisaALaDoctora(texto);
@@ -138,6 +148,7 @@ function textoDelMensaje(msg) {
          que no hay nada que interpretar */
       const toque = msg.interactive?.button_reply || msg.interactive?.list_reply || {};
       const [que, fecha, hora] = String(toque.id || "").split("|");
+      if (que === "borrador") return { texto: toque.title || "", toque: { si: fecha === "si", id: hora } };
       if (que === "cita" && fecha && hora) {
         const en = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)/.test(String(toque.title || ""));
         return {
@@ -285,7 +296,7 @@ async function atenderMensaje(msg, nombre) {
     console.error("No pude revisar si es del consultorio:", e.message);
   }
 
-  let { texto, media, deBoton, elegido } = textoDelMensaje(msg);
+  let { texto, media, deBoton, elegido, toque } = textoDelMensaje(msg);
   if (elegido) chat.elegido = elegido;
   if (quien && msg.type === "image") {
     const leido = await atiendeFoto(msg, chat);
@@ -314,8 +325,23 @@ async function atenderMensaje(msg, nombre) {
      que la última conteste por todos: así una sola respuesta cubre
      los dos mensajes. */
   const miMensaje = chat.ultimoMensajePaciente;
+
+  /* ── su "sí" a un mensaje que se le enseñó ──
+     No espera ni pasa por el modelo: lo que apruebe sale tal cual. */
+  if (quien && (toque || chat.borradores?.length)) {
+    const r = await decide(chat, texto, toque, mandaAlPaciente).catch((e) => {
+      console.error("Borrador:", e);
+      return { texto: "No pude mandarlo. Inténtalo otra vez en un momento." };
+    });
+    if (r) {
+      await dileALaDoctora(chat, waId, r);
+      return;
+    }
+  }
+
   await guardarChat(chat);
-  await new Promise((r) => setTimeout(r, 6000));
+  /* a ella se le da más tiempo: escribe varios seguidos */
+  await new Promise((r) => setTimeout(r, quien ? 9000 : 6000));
 
   const alDia = await leerChat(waId);
   if (Number(alDia?.ultimoMensajePaciente || 0) > miMensaje) {
@@ -329,12 +355,18 @@ async function atenderMensaje(msg, nombre) {
   /* ── el consultorio ── */
   if (quien) {
     try {
-      const { texto: respuesta } = await responderDoctora(chat, quien, mandaAlPaciente);
-      if (respuesta) {
-        await enviarTexto(waId, respuesta);
-        chat.mensajes.push({ de: "isabella", texto: respuesta, ts: Date.now() });
-        await copiaEnSuBase(waId, chat.nombre, "salida", respuesta, chat.paciente?.id);
-      }
+      const { texto: respuesta, movio } = await responderDoctora(chat, quien, mandaAlPaciente);
+      /* Escribió otra cosa mientras contestaba. Si nada se movió, esta
+         respuesta se tira y la siguiente contesta todo junto: le
+         llegaban tres respuestas seguidas que se contradecían. */
+      const fresco = await leerChat(waId);
+      const hayOtro = Number(fresco?.ultimoMensajePaciente || 0) > miMensaje;
+      if (hayOtro && !movio) return;
+      const b = porEnsenar(chat);
+      const r = b ? vista(b, respuesta) : respuesta ? { texto: respuesta } : null;
+      const destino = hayOtro ? Object.assign(fresco, { borradores: chat.borradores }) : chat;
+      if (r) await dileALaDoctora(destino, waId, r); else await guardarChat(destino);
+      return;
     } catch (e) {
       console.error("Isabella (doctora) falló", e);
       const aviso = `No pude con eso: ${String(e.message).slice(0, 120)}. Inténtalo desde el portal.`;

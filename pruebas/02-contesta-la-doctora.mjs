@@ -38,6 +38,8 @@ const m = montaMundo({ semilla: SEMILLA, guion: [
 
 const { default: webhook } = await import("../netlify/functions/webhook.mjs");
 await entra(webhook, mensajeDe(DOCTORA, "el lunes a la 1:30, limpieza", "Dra. Itzel"));
+const sinPermiso = m.aPacientes.length;
+await entra(webhook, mensajeDe(DOCTORA, "sí", "Dra. Itzel"));
 
 const bien = [], mal = [];
 const juzga = (c,q) => (c?bien:mal).push(q);
@@ -47,7 +49,8 @@ const contexto = pedido?.system || "";
 juzga(/Quién está esperando/.test(contexto), "el contexto de la doctora trae a quien espera");
 juzga(/Rubi/.test(contexto), "con su nombre");
 juzga(/hace 3 h/.test(contexto), "y desde hace cuánto");
-juzga(m.aPacientes.some(x=>x.a==="5216645602556"), "a Rubi le llegó la respuesta");
+juzga(sinPermiso === 0, "no le llega nada antes de su sí");
+juzga(m.aPacientes.some(x=>x.a==="5216645602556"), "a Rubi le llegó la respuesta con su sí");
 juzga(/lunes a la 1:30/.test(m.aPacientes.map(x=>x.texto).join("")), "con el dato que dio la doctora");
 const chat = await getStore({name:"chats"}).get("chat/5216645602556", {type:"json"});
 juzga(chat?.pausado === false, "la pausa se quitó");

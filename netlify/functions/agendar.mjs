@@ -6,7 +6,7 @@
    domingo, o una hora en la que ya hay alguien en el sillón.
 
    Esto le abre a la página el MISMO cerebro que ya usa Isabella por
-   WhatsApp: sugerir, sigueLibre y apartar, que leen las reglas, los
+   WhatsApp: repartidos, sigueLibre y apartar, que leen las reglas, los
    bloqueos y las citas de la base. Una sola agenda, no dos.
 
    Acciones (GET con ?accion=, o POST con {accion}):
@@ -218,10 +218,8 @@ export default async (req) => {
       const dias = await agenda.porDia({
         duracion: Number(a.duracion) || t?.duracion_min || null,
         franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
-        /* Pocos por día a propósito: el paciente escoge de verdad, pero
-           no se le enseña la agenda completa ni se le deja armarla a su
-           gusto. */
-        porDia: Math.min(4, Math.max(1, Number(a.por_dia) || 2)),
+        /* Una hora por día, con la misma regla que Isabella: que no se
+           note qué tan libre está la agenda. */
         /* Al menos cinco días en pantalla cuando los haya: con dos o
            tres, quien no puede esos días se va sin agendar. */
         maxDias: Math.min(14, Math.max(5, Number(a.max_dias) || 8)),
@@ -233,7 +231,7 @@ export default async (req) => {
     if (accion === "horarios") {
       const tipos = await tiposDeCita(a.en === true || a.en === "true");
       const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
-      const opciones = await agenda.sugerir({
+      const opciones = await agenda.repartidos({
         duracion: Number(a.duracion) || t?.duracion_min || null,
         franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
       });

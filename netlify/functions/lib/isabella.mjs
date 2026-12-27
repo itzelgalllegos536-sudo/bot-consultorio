@@ -5,6 +5,7 @@ import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 import { listarChats, leerChat } from "./comun.mjs";
 import { horariosPara, anotaOfrecidos, hoyNoSePuede, horarioEnPalabras } from "./horarios.mjs";
 import { pule } from "./estilo.mjs";
+import { contexto as borradoresPendientes } from "./borrador.mjs";
 import { buscaTipo, cobroPendiente, enDinero, esDeAlta } from "./cobro.mjs";
 
 const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
@@ -221,20 +222,22 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
       if (h.exacta) {
         salida.opciones = [];
         return JSON.stringify({ disponible: true, fecha: h.exacta.fecha, hora: h.exacta.hora, cuando: h.exacta.cuando,
-          nota: "Ese horario SÍ está libre. Ya lo escogió: repíteselo y sigue con el paso 2 (costo, pago por adelantado y su nombre)." });
+          nota: "Ese horario SÍ está libre. Dile que sí contamos con ese horario, repíteselo y sigue con el paso 2 (costo, pago por adelantado y su nombre)." });
       }
-      if (!h.opciones.length)
-        return "No hay horarios libres en las próximas dos semanas. Registra un aviso con la pregunta para la doctora y dile que en un momento le confirmas.";
+      if (h.consulta || !h.opciones.length)
+        return "Ese horario no lo puedes confirmar tú. NO digas que está ocupado ni ofrezcas otro. Registra un aviso 'no_se' con la pregunta para la doctora " +
+          `(quién es, qué cita quiere y qué día y hora pide${h.consulta && args.mas_opciones ? ", y que ya se le ofrecieron varias opciones" : ""}) y contéstale: "Permíteme revisarlo, en un momento te confirmo."`;
       salida.opciones = h.opciones;
       salida.duracion = h.duracion;
       salida.en = Boolean(args.en_ingles);
       return JSON.stringify({
         opciones: h.opciones.map(({ fecha, hora, cuando }) => ({ fecha, hora, cuando })),
         nota:
-          (h.noHabia ? "La hora exacta que pidió no está libre; éstas son las de ese día. " : "") +
+          (h.fuera ? "A esa hora no se atiende: díselo con amabilidad y en media frase. " : "") +
+          (h.sinDia ? "Para ese día no hay espacio: díselo en media frase, sin explicar por qué. Éstas son de otros días. " : "") +
           "Van como BOTONES debajo de tu mensaje. NO escribas ninguna hora ni fecha. Escribe UNA línea: " +
           "'¡Con gusto! Estos son los horarios disponibles. ¿Cuál prefieres?'. No digas todavía costo ni forma de pago, salvo que lo haya preguntado. " +
-          "Nunca digas que los horarios de antes estaban mal: no lo estaban.",
+          "Nunca digas que hay muchos espacios, ni que el día está libre.",
       });
     }
 
@@ -456,24 +459,30 @@ async function quienEspera() {
     `\n\nSi su mensaje contesta alguna de éstas, aunque sea de pasada y sin decir a quién: ` +
     `usa contestar_al_que_espera con el número de esa paciente. Tú le redactas el mensaje como le hablas ` +
     `a las pacientes —corto y cálido, no le reenvíes las palabras de la doctora tal cual, y no le cuentes ` +
-    `que se le preguntó a nadie—. Esa herramienta manda y quita la pausa de una vez. No le preguntes a la ` +
-    `doctora si lo mandas: ya te contestó, y la paciente lleva rato esperando. Eso es lo único que importa aquí.` +
+    `que se le preguntó a nadie—. El sistema se lo enseña a ella antes de mandarlo.` +
     `\n\nSi su mensaje NO contesta ninguna de éstas, no las menciones: esto es para que entiendas de quién habla, no para recordárselo.`;
 }
 
+/* Las que sólo consultan, y las que sólo dejan un borrador: si entra otro
+   mensaje suyo mientras tanto, esa respuesta se tira y se contesta junto. */
+const SOLO_LEE = /^(quien_viene|opciones_de_cita|buscar_paciente|quien_debe|corte_del_dia|aseguranza|claims|a_quien_le_escribo|plantillas|familia_de|catalogo|gastos_del_mes|ortodoncia|en_conjunto|leer_conversacion|contestar_al_que_espera|mandar_al_paciente)$/;
+
 export async function responderDoctora(chat, quien, enviar) {
   const messages = historialParaClaude(chat.mensajes);
+  let movio = false;
   let reglas = null, tipos = [];
   try { ({ reglas, tipos } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
   const texto = await vuelta({
-    system: promptDoctora(quien, reglas, tipos) + (await quienEspera()),
+    system: promptDoctora(quien, reglas, tipos) + (await quienEspera()) + borradoresPendientes(chat),
     tools: TOOLS_DOCTORA,
     messages,
     maxTokens: 900,
-    ejecuta: (nombre, args) =>
-      ejecutaDoctora(nombre, args, quien, { chat, enviar: enviar || (async () => false) }),
+    ejecuta: (nombre, args) => {
+      if (!SOLO_LEE.test(nombre)) movio = true;
+      return ejecutaDoctora(nombre, args, quien, { chat, enviar: enviar || (async () => false) });
+    },
   });
-  return { texto, avisos: [] };
+  return { texto: /^\s*-?\s*$/.test(texto || "") ? "" : texto, movio, avisos: [] };
 }
 
 /**
@@ -624,6 +633,6 @@ export async function responder(chat) {
   });
   const opciones = salida.opciones || [];
   texto = await pule(await sinHoras(texto, opciones, salida.en));
-  anotaOfrecidos(chat, opciones, salida.duracion);
+  anotaOfrecidos(chat, opciones, salida.duracion, { en: salida.en });
   return { texto, avisos, traza, opciones, en: salida.en };
 }

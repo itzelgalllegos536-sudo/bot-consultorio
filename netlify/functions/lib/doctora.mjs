@@ -18,11 +18,18 @@ import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
-import { leerChat, guardarChat, listarChats } from "./comun.mjs";
+import { leerChat, guardarChat, listarChats, ventanaAbierta } from "./comun.mjs";
 import { copiaEnSuBase } from "./espejo.mjs";
 import { destinoWa } from "./telefono.mjs";
-import { horariosPara, anotaOfrecidos, conOpciones } from "./horarios.mjs";
+import { horariosPara } from "./horarios.mjs";
 import { pule } from "./estilo.mjs";
+import { ponBorrador } from "./borrador.mjs";
+
+const BORRADOR_LISTO = "NO se ha mandado. El sistema le va a enseñar el mensaje a la doctora con sus botones para que lo apruebe. " +
+  "NO lo repitas ni le preguntes si lo manda. Si te pidió algo más, contéstale sólo eso en una línea; si no, contesta únicamente: -";
+/* tres horas o más en un texto es una lista, no una hora que ella dio */
+const muchasHoras = (t) => /\b(am|pm|a\. ?m\.|p\. ?m\.)/i.test(t) &&
+  (String(t).replace(/\$ ?[\d,.]+/g, "").match(/\b\d{1,2}(:\d{2})?\b/g) || []).filter((x) => Number(x.split(":")[0]) <= 12).length >= 3;
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -411,7 +418,7 @@ const TOOLS_BASE = [
   {
     name: "contestar_al_que_espera",
     description:
-      "Le lleva a una paciente la respuesta que la doctora acaba de dar, y hace que Isabella siga con esa conversación. Se usa cuando Isabella le preguntó algo a la doctora, la paciente quedó esperando, y la doctora ya contestó. No necesita que la paciente tenga expediente: va por su número de WhatsApp. Es una sola llamada: manda el mensaje y quita la pausa.",
+      "Le lleva a una paciente la respuesta que la doctora acaba de dar, y hace que Isabella siga con esa conversación. Se usa cuando Isabella le preguntó algo a la doctora, la paciente quedó esperando, y la doctora ya contestó. No necesita que la paciente tenga expediente: va por su número de WhatsApp. Es una sola llamada: deja el mensaje listo y el sistema se lo ENSEÑA a la doctora; sale hasta que ella diga que sí. Úsala también cuando te pida escribirle algo u ofrecerle horarios a quien ya está platicando por aquí.",
     input_schema: {
       type: "object",
       properties: {
@@ -419,6 +426,11 @@ const TOOLS_BASE = [
         texto: { type: "string", description: "El mensaje para la paciente, redactado como le habla Isabella a las pacientes: corto, amable y con vocabulario cuidado, SIN saludar otra vez (ya venían platicando), contestando también lo último que escribió, sin reenviarle las palabras de la doctora tal cual y sin contarle que se le preguntó a nadie." },
         con_horarios: { type: "boolean", description: "true si hay que ofrecerle horarios. Le salen como botones debajo del mensaje: NO los escribas en el texto. En el texto sólo va una hora si la doctora la dio ella misma." },
         tipo: { type: "string", description: "Con con_horarios: qué cita quiere (valoración, seguimiento o limpieza)." },
+        fecha: { type: "string", description: "Con con_horarios: sólo si la doctora pidió UN día (2026-12-29). Salen máximo dos horas." },
+        sin_dias: { type: "array", items: { type: "string" }, description: "Con con_horarios: días que NO quiere ofrecer, como fechas (2026-12-28)." },
+        franja: { type: "string", enum: ["cualquiera", "manana", "tarde"] },
+        otras: { type: "boolean", description: "true si pide ofrecerle más opciones o distintas a las que ya le salieron." },
+        en_ingles: { type: "boolean" },
       },
       required: ["telefono", "texto"],
     },
@@ -426,7 +438,7 @@ const TOOLS_BASE = [
   {
     name: "bloquear",
     description:
-      "Aparta un rato en el que no se agenda nada: una comida, un curso, un día que no va. Para todo el día, deja las horas vacías.",
+      "Cierra un día o unas horas para que ya no se le ofrezcan a NADIE. Úsala cuando diga 'ya no agendes el lunes', 'no des el martes', 'no a las 10', o que no va a ir. Para todo el día, deja las horas vacías. Las citas que ya están se quedan. No le escribe a ningún paciente, y tú tampoco: sólo le confirmas a ella en una línea.",
     input_schema: {
       type: "object",
       properties: {
@@ -434,10 +446,15 @@ const TOOLS_BASE = [
         hora_ini: { type: "string" },
         hora_fin: { type: "string" },
         motivo: { type: "string" },
-        doctora: { type: "string" },
+        doctora: { type: "string", description: "itzel, karina o las dos. Si no dice, itzel." },
       },
       required: ["fecha"],
     },
+  },
+  {
+    name: "desbloquear",
+    description: "Vuelve a abrir un día que ella había cerrado: 'siempre sí voy el lunes', 'ya puedes dar el martes'.",
+    input_schema: { type: "object", properties: { fecha: { type: "string" } }, required: ["fecha"] },
   },
 
   /* ── pacientes ── */
@@ -824,12 +841,18 @@ async function corre(nombre, a, quien, ctx) {
     if (nombre === "opciones_de_cita") {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       const { reglas } = await agenda.cargar();
+      /* a ella si se le enseña el dia completo: es su agenda */
+      if (a.fecha) {
+        const { opciones: todas } = await agenda.candidatos({ doctora: a.doctora || "itzel",
+          duracion: Number(a.duracion_min) || (a.tipo ? (await horariosPara({ tipo: a.tipo })).duracion : await duracionDe(null)) });
+        const l = todas.filter((o) => o.fecha === a.fecha).sort((x, y) => x.hora.localeCompare(y.hora));
+        return { libres_ese_dia: l.map((o) => agenda.horaEnPalabras(o.hora)), nota: "Esto es SOLO para la doctora. Nunca se le pasa a un paciente." };
+      }
       /* la misma cuenta que usa Isabella con los pacientes */
       const { opciones } = await horariosPara({
         tipo: a.tipo || "",
         duracion: Number(a.duracion_min) || (a.tipo ? null : await duracionDe(null)),
         franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
-        fecha: a.fecha || null,
         doctora: a.doctora || "itzel",
       });
       const h = agenda.horarioDe(hoy(), reglas);
@@ -941,25 +964,20 @@ async function corre(nombre, a, quien, ctx) {
       for (const posible of ["521" + diez.slice(-10), "52" + diez.slice(-10), "1" + diez.slice(-10), diez]) {
         const chat = await leerChat(posible);
         if (!chat || !Array.isArray(chat.mensajes) || !chat.mensajes.length) continue;
-        let opciones = [];
+        if (!ventanaAbierta(chat))
+          return "No se le puede escribir: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada.";
+        if (muchasHoras(cuerpo))
+          return "NO: nunca se le escriben varias horas a un paciente, se nota que la agenda está libre. Vuelve a llamarla con con_horarios y sin horas en el texto.";
+        let opciones = [], duracion = null, pide = null;
         if (a.con_horarios) {
-          const h = await horariosPara({ chat, tipo: a.tipo || "primera vez" });
-          opciones = h.opciones;
-          anotaOfrecidos(chat, opciones, h.duracion);
+          pide = { tipo: a.tipo || "primera vez", fecha: a.fecha || null, sinDias: a.sin_dias || [], franja: a.franja || "cualquiera", en: Boolean(a.en_ingles) };
+          const h = await horariosPara({ ...pide, chat, mas: Boolean(a.otras) });
+          opciones = h.opciones; duracion = h.duracion;
+          if (h.sinDia) return "Ese día no hay espacio para ofrecerle (está cerrado o ya tiene sus pacientes). Díselo a la doctora en una línea y pregúntale qué otro día.";
+          if (!opciones.length) return "No quedó ningún horario con eso. Díselo a la doctora y pregúntale qué día le ofreces.";
         }
-        const mandado = await enviar(posible, cuerpo, opciones);
-        if (!mandado)
-          return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada.";
-        chat.mensajes.push({ de: "isabella", texto: conOpciones(cuerpo, opciones), ts: Date.now() });
-        /* el pendiente se cierra y la conversacion sigue: las dos
-           cosas juntas, que es lo que se olvidaba hacer a mano */
-        chat.pausado = false;
-        chat.pausadoEn = null;
-        chat.pausadoPor = null;
-        chat.esperando = null;
-        chat.reanudadoEn = Date.now();
-        await guardarChat(chat);
-        return { hecho: true, a: chat.nombre || posible, sigo_yo: true };
+        ponBorrador(ctx.chat, { wa: posible, nombre: chat.paciente?.nombre || chat.nombre, texto: cuerpo, opciones, duracion, pide, sigue: true });
+        return BORRADOR_LISTO;
       }
       return "No encuentro una conversación con ese número.";
     }
@@ -989,15 +1007,28 @@ async function corre(nombre, a, quien, ctx) {
         hora_fin: a.hora_fin || null,
         todo_el_dia: todoElDia,
         motivo: a.motivo || "Bloqueado por la doctora",
-        doctora: a.doctora || null,
+        doctora: /dos|ambas/i.test(a.doctora || "") ? null : /karina/i.test(a.doctora || "") ? "karina" : "itzel",
         duro: true,
       });
+      agenda.olvidaReglas();
+      const quedan = await sbGet("citas_v2", `fecha=eq.${a.fecha}&estado=in.(pendiente,confirmada,apartada)&select=nombre,hora&order=hora`).catch(() => []);
       return {
         hecho: true, bloqueo_id: b.id,
+        citas_que_siguen_ese_dia: quedan.map((c) => `${c.nombre} ${agenda.horaEnPalabras(c.hora)}`),
         cuando: todoElDia
           ? `todo el ${agenda.fechaEnPalabras(a.fecha)}`
           : `el ${agenda.fechaEnPalabras(a.fecha)} de ${agenda.horaEnPalabras(a.hora_ini)} a ${agenda.horaEnPalabras(a.hora_fin)}`,
       };
+    }
+
+    if (nombre === "desbloquear") {
+      if (!puede("agenda")) return "No tienes permiso para la agenda.";
+      const hay = await sbGet("agenda_bloqueos_v2", `fecha=eq.${a.fecha}&select=id,motivo,doctora`);
+      const suyos = hay.filter((b) => b.doctora !== "karina");
+      if (!suyos.length) return "Ese día no estaba cerrado.";
+      for (const b of suyos) await sbDelete("agenda_bloqueos_v2", `id=eq.${b.id}`);
+      agenda.olvidaReglas();
+      return { hecho: true, abierto: agenda.fechaEnPalabras(a.fecha), quite: suyos.map((b) => b.motivo) };
     }
 
     /* ── pacientes ── */
@@ -1528,11 +1559,13 @@ async function corre(nombre, a, quien, ctx) {
       if (a.que === "recado" && !a.texto) return "¿Qué quiere que le diga? Pregúntaselo.";
       const cuerpo = textos[a.que];
       if (!cuerpo) return "No sé qué mandarle.";
-      const mandado = await enviar((await destinoWa(pac.telefono)) || pac.telefono, cuerpo);
-      if (!mandado)
-        return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada. Dile a la doctora.";
-      await copiaEnSuBase((await destinoWa(pac.telefono)) || pac.telefono, nombreDe(pac), "saliente", cuerpo, pac.id, "manual");
-      return { hecho: true, a: nombreDe(pac), que: a.que };
+      if (a.que === "recado" && muchasHoras(cuerpo))
+        return "NO: nunca se le escriben varias horas a un paciente. Si hay que ofrecerle horarios usa contestar_al_que_espera con con_horarios.";
+      const wa = (await destinoWa(pac.telefono)) || pac.telefono;
+      if (!ventanaAbierta(await leerChat(wa)))
+        return "No se le puede escribir: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada. Dile a la doctora.";
+      ponBorrador(ctx.chat, { wa, nombre: nombreDe(pac), texto: cuerpo, paciente_id: pac.id });
+      return BORRADOR_LISTO;
     }
 
     /* las del CRM, catálogo, gastos, ortodoncia y conjunto viven aparte */
@@ -1673,7 +1706,9 @@ export function promptDoctora(quien, reglas = null, tipos = []) {
 - Si algo no cuadra, dilo de frente en vez de adivinar. La confianza no quita que le digas las cosas como son.
 - Nada de "¿en qué más te puedo ayudar?".
 - **No revivas lo de antes.** Si te pregunta una cosa, contestas esa cosa. Aunque haya quedado algo a medias en la plática pasada —un paciente sin contestar, una cita sin confirmar, una duda sin cerrar—, eso no se trae de vuelta solo. Vuelve a salir cuando ella lo pregunte otra vez, o en el pendiente del día. En medio de otra cosa, no.
-- Puede escribirte de corrido y con errores. Entiéndele.
+- Puede escribirte de corrido y con errores, y el teclado le cambia palabras. Piensa qué quiso decir según lo que venían hablando ("regalo principal" en medio de un regaño es "regla principal"); no te vayas con la palabra literal.
+- Si te mandó varios mensajes seguidos, contesta todo en UNO solo, corto.
+- Isabella eres tú: nunca hables de Isabella como si fuera otra.
 
 # Lo que puedes hacer
 Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de cada paciente, los cobros, las aseguranzas y los claims, los insumos, y mandarle cosas al paciente por WhatsApp. Todo lo que haces cae en el mismo sistema que ve en el portal.
@@ -1697,7 +1732,9 @@ Un "no" a secas es la peor respuesta que puedes dar. Si acabas de decir que no a
 - Cuando marcas un tratamiento como hecho y el paciente va por aseguranza, el renglón entra solo al claim del mes. Si eso pasa, dilo en media frase: "y ya entró al claim de diciembre".
 - Si un tratamiento no tiene código CDT, dile, porque sin código el claim sale incompleto.
 - De lo que cubre una aseguranza, da lo que está capturado y nada más. Nunca le prometas al paciente lo que va a cubrir.
-- Para mandarle algo a un paciente usa mandar_al_paciente. Tú no le escribes a los pacientes por tu cuenta.
+- Para escribirle a un paciente: contestar_al_que_espera si ya está platicando por aquí, mandar_al_paciente si es algo de su expediente. **Nunca sale solo: el sistema se lo enseña a ella y espera su sí.** No digas que ya lo mandaste.
+- **Nunca le ofrezcas a un paciente una lista de horas ni le des a entender que hay un día libre.** Los horarios salen en botones, tres como máximo.
+- **"Ya no agendes el lunes", "no des ese día", "no a las 10"**: usa bloquear y contesta en una línea ("Listo, el lunes ya no lo ofrezco. Cristian de las 4 se queda."). Eso no es una orden de escribirle a nadie.
 - **Cuando alguien pidió cita para hoy y ella te dice que sí**, usa aceptar_hoy: aparta la cita, crea la liga de pago y se la manda al paciente en un mensaje. Si te falta la hora o el monto, pregúntaselos antes —son dos datos, una sola pregunta—. Nunca le confirmes a un paciente del mismo día sin liga de pago: si la liga falla, la cita queda apartada pero no le avisas, y se lo dices a ella.
 - Si una herramienta falla, dilo tal cual. No digas que quedó hecho si no quedó.
 

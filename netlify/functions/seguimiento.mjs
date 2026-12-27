@@ -21,7 +21,8 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import { listarChats, guardarChat, leerChat, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
+import { listarChats, guardarChat, leerChat, enviarTexto, enviarOpciones, ventanaAbierta } from "./lib/comun.mjs";
+import { porRecordar, vista } from "./lib/borrador.mjs";
 import { destinoWa } from "./lib/telefono.mjs";
 import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { avisaALaDoctora, correoDe } from "./lib/avisos-cita.mjs";
@@ -228,19 +229,69 @@ async function apartadosVencidos() {
   return sueltos;
 }
 
-async function sinReservar() {
-  let chats = [];
-  try {
-    chats = await listarChats();
-  } catch (e) {
-    console.error("No pude leer los chats:", e.message);
-    return 0;
-  }
+/* ── se le ofrecieron horarios y no contestó ─────────────────────
+   A las dos horas, una sola vez y de día. No si ya contestó, si ya
+   agendó o si la doctora tomó la plática. */
+const DOS_HORAS = 2 * HORA;
+const horaDeAqui = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Tijuana", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+const deDia = () => { const h = horaDeAqui(); return h >= Number(process.env.AVISOS_DESDE ?? 9) && h < Number(process.env.AVISOS_HASTA ?? 21); };
+/* el nombre de perfil puede ser "N" o un emoji: así no se le dice a nadie */
+const nombreBueno = (chat) => {
+  const n = String(chat.paciente?.nombre || chat.nombre || "").trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, "");
+  return n.length >= 3 ? n[0].toUpperCase() + n.slice(1) : "";
+};
+const leFaltaSeguimiento = (c) => c?.ofrecidos?.v === 2 && !c.ofrecidos.seguido && !c.pausado && !c.esStaff && !c.esperando &&
+  Date.now() - Number(c.ofrecidos.ts || 0) >= DOS_HORAS && Number(c.ultimoMensajePaciente || 0) <= Number(c.ofrecidos.ts) && ventanaAbierta(c);
 
+async function sinContestarHorarios(chats) {
+  if (!deDia()) return 0;
+  let hechos = 0;
+  for (const visto of chats.filter(leFaltaSeguimiento)) {
+    try {
+      const chat = await leerChat(visto.wa_id);          // pudo cambiar mientras tanto
+      if (!leFaltaSeguimiento(chat)) continue;
+      const citas = await agenda.sbGet("citas_v2",
+        `telefono=ilike.*${agenda.diezDigitos(chat.wa_id)}*&fecha=gte.${agenda.hoyISO()}&estado=in.(pendiente,confirmada,apartada)&select=id&limit=1`);
+      chat.ofrecidos.seguido = Date.now();
+      if (!citas.length) {
+        const n = nombreBueno(chat);
+        const aviso = chat.ofrecidos.en
+          ? `${n ? `${n}, if` : "If"} you need a different time, please let me know and I'll gladly check for any cancellations or openings.`
+          : `${n ? `${n}, si` : "Si"} necesitas un horario distinto, por favor házmelo saber y con gusto reviso si contamos con alguna cancelación o espacio disponible.`;
+        /* primero se anota: si algo falla después, no le llega dos veces */
+        await guardarChat(chat);
+        await enviarTexto(chat.wa_id, aviso);
+        chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now() });
+        await copiaEnSuBase(chat.wa_id, chat.nombre, "saliente", aviso, chat.paciente?.id, "sistema");
+        hechos++;
+      }
+      await guardarChat(chat);
+    } catch (e) { console.error("Seguimiento de horarios:", e.message); }
+  }
+  return hechos;
+}
+
+/* Un mensaje que ella pidió y que sigue esperando su sí */
+async function borradoresOlvidados(chats) {
+  for (const visto of chats.filter((c) => c?.esStaff && c.borradores?.length)) {
+    try {
+      const chat = await leerChat(visto.wa_id);
+      const b = porRecordar(chat);
+      if (!b) continue;
+      await guardarChat(chat);
+      const v = vista(b, "Sigue pendiente este mensaje:");
+      if (ventanaAbierta(chat)) await enviarOpciones(chat.wa_id, v.texto, v.botones);
+    } catch (e) { console.error("Borrador olvidado:", e.message); }
+  }
+}
+
+async function sinReservar(chats) {
   let hechos = 0;
   for (const chat of chats) {
     if (!chat?.avisoNuevoEnviado || chat.cierreAvisado) continue;
     if (Date.now() - Number(chat.avisoNuevoEnviado) < PARA_DARLO_POR_IDO) continue;
+    /* se le acaba de dar seguimiento, o sigue platicando: todavía no se fue */
+    if (Date.now() - Math.max(Number(chat.ofrecidos?.seguido || 0), Number(chat.ultimoMensajePaciente || 0)) < HORA) continue;
 
     /* ¿acabó agendando? */
     const diez = agenda.diezDigitos(chat.wa_id || "");
@@ -265,13 +316,15 @@ async function sinReservar() {
       await avisaALaDoctora(
         `🙈 Preguntó y no reservó\n\n${chat.nombre || "+" + chat.wa_id}\n+${chat.wa_id}` +
           (pregunto ? `\n\nPreguntó: "${pregunto}"` : "") +
-          `\n\nYa pasaron 3 horas y no agendó. Si quieres, escríbele tú.`
+          `\n\nYa pasó un rato y no agendó.`
       );
       hechos++;
     }
 
-    chat.cierreAvisado = Date.now();
-    await guardarChat(chat).catch(() => {});
+    /* se relee: guardar la copia vieja podía borrar lo que acaba de escribir */
+    const alDia = await leerChat(chat.wa_id);
+    alDia.cierreAvisado = Date.now();
+    await guardarChat(alDia).catch(() => {});
   }
   return hechos;
 }
@@ -280,10 +333,13 @@ export default async () => {
   try {
     /* primero lo que ya pagaron: que nadie pierda su lugar habiendo pagado */
     const sinAviso = await pagosSinAviso();
+    const chats = await listarChats().catch((e) => { console.error("No pude leer los chats:", e.message); return []; });
+    const seguidos = await sinContestarHorarios(chats);
+    await borradoresOlvidados(chats);
     const [pagos, sueltos, idos] = await Promise.all([
       sinPagar(),
       apartadosVencidos(),
-      sinReservar(),
+      sinReservar(chats),
     ]);
     return Response.json({
       hecho: true,
@@ -291,6 +347,7 @@ export default async () => {
       sin_pagar: pagos,
       horarios_liberados: sueltos,
       sin_reservar: idos,
+      seguidos,
     });
   } catch (e) {
     console.error("El seguimiento falló:", e.message);

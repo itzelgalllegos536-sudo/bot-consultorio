@@ -471,7 +471,7 @@ export async function candidatos({ duracion = null, doctora = "itzel", franja = 
   }
 
   opciones.sort((a, b) => b.puntos - a.puntos || (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
-  return { opciones, reglas };
+  return { opciones, reglas, citas, bloqueos };
 }
 
 const conPalabras = (o) => ({
@@ -479,94 +479,111 @@ const conPalabras = (o) => ({
   cuando: `${fechaEnPalabras(o.fecha)} a las ${horaEnPalabras(o.hora)}`,
 });
 
-/** Las pocas opciones de siempre: una por día, las mejor puntuadas. */
-export async function sugerir(args = {}) {
-  const { opciones, reglas } = await candidatos(args);
-  const vistos = new Set(), elegidas = [];
+/* ── QUÉ SE LE ENSEÑA A UN PACIENTE ──────────────────────────────
+   Nunca la agenda. Una opción por día, en días distintos y en distinta
+   parte del día, para que nadie note qué tan libre está la semana:
+
+   · el día que ya tiene pacientes suyos: pegado a sus citas, sin dejar
+     huecos ni regarlas de 9 a 6;
+   · el día vacío: una sola hora, rotando mañana, medio día y tarde;
+   · el día que ya llegó a su mínimo de pacientes no se ofrece;
+   · el viernes, sólo si no hay de otra. */
+const CERCA = 120;
+const parteDe = (t) => (t < 12 * 60 ? "manana" : t < 14 * 60 ? "medio" : "tarde");
+const CENTRO = { manana: 10 * 60, medio: 12 * 60, tarde: 15 * 60 };
+const clave = (o) => `${o.fecha}|${String(o.hora).slice(0, 5)}`;
+
+async function porDias({ duracion = null, doctora = "itzel", franja = "cualquiera", fuera = [], sinDias = [] } = {}) {
+  const { opciones, reglas, citas, bloqueos } = await candidatos({ duracion, doctora, franja });
+  const dura = Number(duracion) || Number(reglas.duracion_default_min) || 120;
+  const no = new Set(fuera.map(clave));
+  const dias = new Map();
   for (const o of opciones) {
-    if (vistos.has(o.fecha)) continue;          // no tres horas del mismo día
-    vistos.add(o.fecha);
-    elegidas.push(o);
-    if (elegidas.length >= Number(reglas.max_opciones || 3)) break;
+    if (no.has(clave(o)) || sinDias.includes(o.fecha)) continue;
+    if (!dias.has(o.fecha)) dias.set(o.fecha, []);
+    dias.get(o.fecha).push({ ...o, t: min(o.hora) });
   }
-  return elegidas.map(conPalabras);
-}
+  /* la comida no cierra la agenda, pero se evita si hay de dónde */
+  const comida = (fecha, t) => bloqueos.some((b) => b.duro === false && !b.todo_el_dia && b.hora_ini && b.hora_fin &&
+    (!b.doctora || b.doctora === doctora) && (b.fecha ? b.fecha === fecha : b.dia_semana == null || Number(b.dia_semana) === diaSemana(fecha)) &&
+    t < min(b.hora_fin) && t + dura > min(b.hora_ini));
 
-/** El mes, día por día, pero NO todos los huecos: unos cuantos por día.
- *
- *  Enseñar la agenda entera tiene dos costos. Le dice a cualquiera que
- *  entre qué tan vacía está la semana, y deja que la llenen como se les
- *  ocurra, que es justo lo que ella no quiere. Así que de cada día salen
- *  los mejores por puntaje —el mismo criterio que ya usan las
- *  sugerencias— y los días salen en orden, lo más próximo primero. */
-export async function porDia({ porDia = 2, maxDias = 8, ...args } = {}) {
-  const { opciones, reglas } = await candidatos(args);
-  const tope = Math.max(1, Number(porDia) || 2);
-  const corte = min(reglas.corte_manana);
-
-  /* Se agrupa por día, y dentro de cada día se reparte entre mañana y
-     tarde. Si se toman nada más los mejor puntuados salen las dos horas
-     de la mañana, porque el puntaje favorece lo temprano; entonces
-     quien solo puede en la tarde cree que ese día no hay y se va. */
-  const porFecha = new Map();
-  for (const o of opciones) {                   // ya vienen por puntaje
-    const d = porFecha.get(o.fecha) || { manana: [], tarde: [] };
-    (min(o.hora) <= corte ? d.manana : d.tarde).push(o);
-    porFecha.set(o.fecha, d);
-  }
-
-  /* Qué horas se enseñan de cada día.
-
-     El puntaje premia lo temprano, así que tomar "los mejores" daba
-     10:00 y 13:30 TODOS los días: seis días seguidos con las mismas
-     dos horas se lee a máquina, y al que solo puede después de las 4
-     le parece que nunca hay espacio.
-
-     Así que cada mitad del día se recorre por hora y se avanza una
-     posición por cada día que pasa. El lunes sale la primera de la
-     mañana y la primera de la tarde; el martes las segundas, y así.
-     Dan la vuelta cuando se acaban. Las reglas no cambian —solo se
-     ofrecen huecos que ya pasaron todos los filtros—, lo que cambia
-     es cuál de ellos se enseña. */
-  const reparte = ({ manana, tarde }, vuelta) => {
-    const porHora = (l) => [...l].sort((x, y) => x.hora.localeCompare(y.hora));
-    const m = porHora(manana), t = porHora(tarde);
-    const salen = [];
-    const toma = (lista, desplazamiento) => {
-      if (!lista.length) return null;
-      const o = lista[((desplazamiento % lista.length) + lista.length) % lista.length];
-      return salen.includes(o) ? null : o;
-    };
-
-    /* Uno de cada mitad, recorridos por el número de día. La tarde
-       avanza al revés para que no vayan siempre en pareja: así un día
-       sale temprano-tarde y el siguiente tarde-temprano. */
-    const a1 = toma(m, vuelta);
-    if (a1) salen.push(a1);
-    const b1 = toma(t, -vuelta - 1);
-    if (b1 && salen.length < tope) salen.push(b1);
-
-    /* Si cabe más, se completa con lo que quede, también recorrido. */
-    const resto = [...m, ...t].filter((o) => !salen.includes(o));
-    for (let k = 0; k < resto.length && salen.length < tope; k++) {
-      salen.push(resto[(k + vuelta) % resto.length]);
+  const salen = [];
+  for (const [fecha, todas] of dias) {
+    const suyas = citas.filter((c) => c.fecha === fecha && (c.doctora || "itzel") === doctora);
+    if (suyas.length >= Number(reglas.min_citas_dia || 3)) continue;
+    const sinComer = todas.filter((o) => !comida(fecha, o.t));
+    let l = sinComer.length ? sinComer : todas;
+    if (suyas.length) {
+      const hueco = (t) => Math.min(...suyas.map((c) => {
+        const ini = min(c.hora), fin = ini + (Number(c.duracion_min) || 60);
+        return t >= fin ? t - fin : ini - (t + dura);
+      }));
+      l = l.map((o) => ({ ...o, hueco: hueco(o.t) })).filter((o) => o.hueco <= CERCA).sort((a, b) => a.hueco - b.hueco || b.t - a.t);
+      if (!l.length) continue;
     }
-    return salen.slice(0, tope);
-  };
-
-  return [...porFecha.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))     // lo más próximo primero
-    .slice(0, Math.max(1, Number(maxDias) || 8))
-    .map(([fecha, mitades], n) => ({
-      fecha,
-      dia_txt: fechaEnPalabras(fecha),
-      horas: reparte(mitades, n)
-        .sort((x, y) => x.hora.localeCompare(y.hora))
-        .map(conPalabras),
-    }));
+    salen.push({ fecha, empezado: suyas.length > 0, viernes: diaSemana(fecha) === 5, l });
+  }
+  return { dias: salen.sort((a, b) => a.fecha.localeCompare(b.fecha)), dura };
 }
 
-/** ¿ese horario sigue libre? Se revisa otra vez al momento de apartar. */
+/* Dentro de una parte del día, a la hora en punto y variando un poco:
+   todos los días a las 10:00 se lee a máquina. */
+function deParte(dia, parte) {
+  const l = dia.l.filter((o) => parteDe(o.t) === parte);
+  const enPunto = l.filter((o) => o.t % 60 === 0);
+  const buenas = (enPunto.length ? enPunto : l).sort((a, b) => Math.abs(a.t - CENTRO[parte]) - Math.abs(b.t - CENTRO[parte]) || a.t - b.t);
+  return buenas[(Number(dia.fecha.slice(8)) + 1) % 2] || buenas[0] || null;
+}
+const limpia = ({ fecha, hora, duracion, puntos }) => conPalabras({ fecha, hora, duracion, puntos });
+
+/** Una opción por día. `yaVistos` son días que ya se le ofrecieron: van
+ *  al final, para que "otras opciones" sean de verdad otras. */
+export async function repartidos({ cuantos = 3, yaVistos = [], ...args } = {}) {
+  const { dias } = await porDias(args);
+  const orden = [...dias].sort((a, b) =>
+    (a.viernes - b.viernes) || (yaVistos.includes(a.fecha) - yaVistos.includes(b.fecha)) ||
+    (b.empezado - a.empezado) || a.fecha.localeCompare(b.fecha));
+  const elegidos = orden.slice(0, Math.max(1, cuantos)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+  let usadas = new Set(elegidos.filter((d) => d.empezado).map((d) => parteDe(d.l[0].t)));
+  const salen = [];
+  for (const d of elegidos) {
+    if (d.empezado) { salen.push(d.l[0]); continue; }
+    const hay = ["manana", "medio", "tarde"].filter((p) => deParte(d, p));
+    let p = hay.find((x) => !usadas.has(x));
+    if (!p) { usadas = new Set(); p = hay.find((x) => x !== parteDe(salen.at(-1)?.t ?? -1)) || hay[0]; }
+    usadas.add(p);
+    salen.push(deParte(d, p));
+  }
+  return salen.filter(Boolean).map(limpia);
+}
+
+/** Pidió un día en especial: dos horas, y ya. */
+export async function deUnDia({ fecha, ...args }) {
+  const { dias, dura } = await porDias(args);
+  const d = dias.find((x) => x.fecha === fecha);
+  if (!d) return [];
+  const una = d.empezado ? d.l[0] : deParte(d, "manana") || deParte(d, "medio") || deParte(d, "tarde");
+  const resto = d.l.filter((o) => Math.abs(o.t - una.t) >= dura);
+  const dos = d.empezado ? resto[0]
+    : ["tarde", "medio", "manana"].map((p) => deParte({ ...d, l: resto }, p)).find(Boolean);
+  return [una, dos].filter(Boolean).sort((a, b) => a.t - b.t).map(limpia);
+}
+
+/** ¿Esa hora exacta está libre Y conviene? */
+export async function conviene({ fecha, hora, ...args }) {
+  const { dias } = await porDias(args);
+  const o = dias.find((x) => x.fecha === fecha)?.l.find((x) => x.hora === hora);
+  return o ? limpia(o) : null;
+}
+
+/** Los días de la página de citas, con la misma regla que Isabella. */
+export async function porDia({ maxDias = 8, ...args } = {}) {
+  const l = await repartidos({ ...args, cuantos: maxDias });
+  return l.map((o) => ({ fecha: o.fecha, dia_txt: fechaEnPalabras(o.fecha), horas: [o] }));
+}
+
 export async function sigueLibre({ fecha, hora, duracion = null, doctora = "itzel" }) {
   const { reglas, bloqueos } = await cargar();
   /* Sin duracion se usaba una hora. El default de la doctora son dos:
