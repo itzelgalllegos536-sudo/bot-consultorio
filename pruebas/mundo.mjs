@@ -85,5 +85,11 @@ export function entorno() {
     WA_PHONE_ID: "000", WA_TOKEN: "falso",
     ANTHROPIC_API_KEY: "falsa", DOCTORA_WA: "5216647639146",
     CLIP_API_KEY: "falsa",
+    /* las plantillas aprobadas en Meta: sin ellas no se le puede
+       escribir a quien lleva mas de 24 h sin escribir, que es el
+       caso normal de un recordatorio */
+    WA_TEMPLATE_RECORDATORIO: "recordatorio_cita",
+    WA_TEMPLATE_SEGUNDO: "segundo_aviso",
+    WA_TEMPLATE_LIBERADA: "cita_liberada",
   });
 }

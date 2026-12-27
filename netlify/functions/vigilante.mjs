@@ -85,11 +85,43 @@ async function revisaAgenda() {
   return true;
 }
 
+/* ── QUE LOS RECORDATORIOS DE VERDAD SALGAN ───────────────────
+   Esto nacio de otro problema real: la doctora tenia citas de
+   prueba a su nombre y no le llego ni una sola confirmacion. La
+   ventana del primer recordatorio era de cuatro horas y se perdia
+   sola; por fuera se veia igual que un dia sin citas.
+
+   Un recordatorio que no sale no se nota hasta que la paciente no
+   llega. Asi que se revisa al reves: si hay una cita dentro de las
+   proximas 24 horas que nunca recibio su aviso, algo esta mal. */
+async function revisaRecordatorios() {
+  const hoy = agenda.hoyISO();
+  const citas = await agenda.sbGet(
+    "citas_v2",
+    `fecha=gte.${hoy}&fecha=lte.${agenda.sumaDias(hoy, 1)}` +
+    `&estado=in.(pendiente,confirmada)&select=nombre,fecha,hora,recordatorio_48_en,recordatorio_24_en`
+  );
+  const mudas = (citas || []).filter((c) => {
+    if (c.recordatorio_48_en || c.recordatorio_24_en) return false;
+    const cuando = new Date(`${c.fecha}T${String(c.hora).slice(0, 5)}:00`);
+    const faltan = (cuando - Date.now()) / 36e5;
+    /* se le da margen: entre 2 y 24 horas antes ya debio salir */
+    return faltan > 2 && faltan <= 24;
+  });
+  if (mudas.length)
+    throw new Error(
+      `${mudas.length} cita(s) a menos de 24 h sin recordatorio: ` +
+      mudas.slice(0, 3).map((c) => `${c.nombre} (${c.fecha} ${String(c.hora).slice(0, 5)})`).join(", ")
+    );
+  return true;
+}
+
 const QUE_REVISA = [
   ["la base de datos", revisaBase],
   ["WhatsApp", revisaWhatsApp],
   ["Isabella (API de Claude)", revisaClaude],
   ["la página de citas", revisaAgenda],
+  ["los recordatorios", revisaRecordatorios],
 ];
 
 /* El estado de la vuelta pasada vive en config_v2, para saber qué ya

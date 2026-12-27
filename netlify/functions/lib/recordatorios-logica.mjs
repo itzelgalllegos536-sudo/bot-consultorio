@@ -109,12 +109,26 @@ async function avisar(waId, texto, cual, parametrosPlantilla, en = false) {
   return "no_se_pudo";
 }
 
-/** Deja el pendiente en la bandeja de la doctora */
+/** Deja el pendiente en la bandeja de la doctora Y SE LO DICE.
+ *
+ *  Antes esto solo lo apuntaba en un rincon del almacen que ella no
+ *  ve. Un recordatorio que no salia se quedaba ahi callado: la
+ *  paciente sin aviso, la doctora sin enterarse. Dijo que cualquier
+ *  error lo quiere en el momento, y tiene razon: un sistema que
+ *  falla en silencio se ve igual que uno que funciona. */
 async function paraLaDoctora(waId, nombre, detalle) {
   const chat = await leerChat(waId);
   if (!chat.nombre && nombre) chat.nombre = nombre;
   chat.avisos.push({ tipo: "cita", detalle, ts: Date.now(), resuelto: false });
   await guardarChat(chat);
+
+  const aLaDoctora = process.env.WA_AVISOS || process.env.DOCTORA_WA;
+  if (!aLaDoctora) return;
+  try {
+    await enviarTexto(aLaDoctora, `⚠️ Recordatorios\n\n${detalle}`);
+  } catch (e) {
+    console.error("No pude avisarle a la doctora:", e.message);
+  }
 }
 
 /* ─────────── la vuelta de cada hora ─────────── */
@@ -165,7 +179,18 @@ export async function correr(req) {
               "en 2 días" sea cierto. Como esto corre cada hora, hay cuatro
               oportunidades de agarrarlo. Si la cita se creó con menos de
               44 h de anticipación, se salta este y va directo al segundo. */
-        if (!cita.recordatorio_48_en && faltan <= h1 && faltan > h1 - 4) {
+        /* ── LA VENTANA ERA DE CUATRO HORAS ───────────────────
+           Antes el primer recordatorio solo salia si faltaban entre
+           44 y 48 horas. Si esa vuelta no corria, o si la cita se
+           aparto ya adentro de esa franja, el recordatorio no salia
+           NUNCA: a las 43 horas ya estaba fuera y nadie lo retomaba.
+           Por eso la doctora no recibio ni una confirmacion en sus
+           citas de prueba.
+
+           Ahora el primero cubre de 24 a 48 horas: si una vuelta se
+           pierde, la siguiente lo recoge. Abajo de 24 toma el
+           segundo, asi que no se enciman. */
+        if (!cita.recordatorio_48_en && faltan <= h1 && faltan > h2) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
           const dra = firmaDe(cita, en);
           const via = await avisar(destino, primerAviso(cita.nombre, cuando, limite, en, dra), "primero",
