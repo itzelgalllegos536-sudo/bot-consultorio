@@ -37,7 +37,11 @@ juzga(tabla().length === 5, `metió los 5 mensajes con texto (metió ${tabla().l
 juzga(!tabla().some(x => !String(x.cuerpo).trim()), "no metió el mensaje en blanco");
 juzga(tabla().filter(x=>x.direccion==="entrada").length === 2, "distinguió lo que entró");
 juzga(tabla().filter(x=>x.direccion==="salida").length === 3, "de lo que salió");
-juzga(tabla().some(x=>x.autor==="Dra. Itzel"), "y lo que escribió la doctora");
+/* lo que escribio la doctora se copia como salida: mensajes_v2 no
+   tiene columna para distinguir quien de los dos lo escribio, y no
+   se inventa una */
+juzga(tabla().filter(x=>x.cuerpo.includes("te puedo dar el lunes"))
+        .every(x=>x.direccion==="salida"), "lo que escribió la doctora entra como salida");
 juzga(tabla().every(x=>x.created_at), "cada uno con SU fecha, no la de hoy");
 const rubi = tabla().find(x=>x.cuerpo.includes("agendar"));
 juzga(new Date(rubi.created_at) < new Date(Date.now()-60*3600e3), "la fecha vieja se respetó");
