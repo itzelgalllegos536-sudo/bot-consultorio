@@ -744,7 +744,17 @@ async function corre(nombre, a, quien, ctx) {
       const hilo = suyo.mensajes.slice(-25).map((m) => {
         const de = m.de === "paciente" ? quienEs.split(" (")[0]
                  : m.de === "doctora" ? "La doctora" : "Isabella";
-        return `[${cuando(m.ts)}] ${de}: ${String(m.texto || "").slice(0, 400)}`;
+        let linea = `[${cuando(m.ts)}] ${de}: ${String(m.texto || "").slice(0, 400)}`;
+        /* el POR QUE, no solo el que: la doctora pidio ver la logica */
+        if (m.inventado) linea += `\n    (esa linea la puso el sistema: el modelo no dijo nada)`;
+        if (m.pauso?.length) linea += `\n    (se pauso por: ${m.pauso.join(", ")})`;
+        if (m.traza?.length)
+          linea += "\n" + m.traza.map((t) => t.paso === "sin texto"
+            ? `    · no dijo nada (${t.razon})`
+            : t.razon ? `    · ${t.paso}: ${t.razon}`
+            : `    · usó ${t.paso}(${JSON.stringify(t.con || {}).slice(0, 120)}) → ${String(t.resultado || "").slice(0, 160)}`
+          ).join("\n");
+        return linea;
       }).join("\n");
       return `Conversación con ${quienEs}` +
              `${suyo.pausado ? " (en pausa: Isabella no le está contestando)" : ""}\n\n` +

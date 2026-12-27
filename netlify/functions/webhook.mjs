@@ -454,7 +454,7 @@ async function atenderMensaje(msg, nombre) {
   }
 
   try {
-    const { texto: respuesta, avisos } = await responder(chat);
+    const { texto: respuesta, avisos, traza } = await responder(chat);
     for (const a of avisos) {
       // lo que ya quedó resuelto solo (una confirmación de cita) se guarda
       // como visto, para que la bandeja muestre nada más lo que sí hay que atender
@@ -532,7 +532,16 @@ async function atenderMensaje(msg, nombre) {
     }
     if (aMandar) {
       await enviarTexto(waId, aMandar);
-      chat.mensajes.push({ de: "isabella", texto: aMandar, ts: Date.now() });
+      chat.mensajes.push({
+        de: "isabella", texto: aMandar, ts: Date.now(),
+        /* por que contesto lo que contesto: que herramientas uso, con
+           que las llamo y que le devolvieron. Sin esto la doctora
+           solo veia el texto final y no habia forma de saber si fallo
+           el prompt, una herramienta o una consulta vacia. */
+        traza: (traza && traza.length) ? traza : undefined,
+        pauso: paraLaDoctora.length ? paraLaDoctora.map((x) => x.tipo) : undefined,
+        inventado: respuesta ? undefined : true,   // el texto lo puso el sistema, no el modelo
+      });
     }
   } catch (e) {
     console.error("Isabella falló", e);

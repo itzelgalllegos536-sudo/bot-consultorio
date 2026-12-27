@@ -261,7 +261,15 @@ function historialParaClaude(mensajes) {
    La misma para las pacientes y para la doctora; lo que cambia es el
    prompt, las herramientas y quién las ejecuta.
    ══════════════════════════════════════════════════════════════════ */
-async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700 }) {
+/* ── LA TRAZA ──────────────────────────────────────────────────
+   La doctora no podia ver QUE estaba contestando Isabella ni por
+   que: solo quedaba guardado el texto final, asi que cuando algo
+   salia raro no habia manera de saber si fue el prompt, una
+   herramienta que trono o una consulta vacia. Aqui se va anotando
+   cada herramienta que uso, con que la llamo y que le contesto, y
+   eso se guarda junto al mensaje. Es lo mismo que ella veria si
+   pudiera asomarse por encima del hombro de Isabella. */
+async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700, traza }) {
   for (let i = 0; i < 8; i++) {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -279,12 +287,20 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700 }) {
     }
     const usos = data.content.filter((c) => c.type === "tool_use");
     if (data.stop_reason !== "tool_use" || usos.length === 0) {
-      return data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      const dicho = data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+      /* por que se callo, cuando se callo: es el caso que mas duele */
+      if (traza && !dicho) traza.push({ paso: "sin texto", razon: data.stop_reason || "" });
+      return dicho;
     }
     messages.push({ role: "assistant", content: data.content });
     const resultados = [];
     for (const t of usos) {
       const salida = await ejecuta(t.name, t.input || {});
+      if (traza) traza.push({
+        paso: t.name,
+        con: t.input || {},
+        resultado: String(salida == null ? "" : salida).slice(0, 500),
+      });
       resultados.push({ type: "tool_result", tool_use_id: t.id, content: salida });
     }
     messages.push({ role: "user", content: resultados });
@@ -377,6 +393,7 @@ async function listaDePrecios(en) {
 export async function responder(chat) {
   const messages = historialParaClaude(chat.mensajes);
   const avisos = [];
+  const traza = [];
 
   const quien = chat.paciente ? `Es paciente del consultorio: ${agenda.nombreDe(chat.paciente)}.` : "";
   const contexto =
@@ -387,11 +404,20 @@ export async function responder(chat) {
     deDondeLlego(chat) +
     (await listaDePrecios(chat.paciente?.idioma === "en"));
 
+  /* si la lista de citas vino vacia, Isabella se queda sin precios y
+     por su propia regla manda a la doctora: que quede dicho aqui, que
+     es justo lo que paso con el "si, quiero agendar una cita" que
+     nadie contesto */
+  if (/No pude consultar la lista de citas/.test(contexto))
+    traza.push({ paso: "sin lista de citas",
+                 razon: "agenda_tipos_v2 vino vacía: Isabella se quedó sin precios ni tipos que ofrecer" });
+
   const texto = await vuelta({
     system: SYSTEM_PROMPT + contexto,
     tools: TOOLS,
     messages,
     ejecuta: (nombre, args) => ejecutar(nombre, args, chat, avisos),
+    traza,
   });
-  return { texto, avisos };
+  return { texto, avisos, traza };
 }
