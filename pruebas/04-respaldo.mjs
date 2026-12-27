@@ -37,7 +37,7 @@ juzga(tabla().length === 5, `metió los 5 mensajes con texto (metió ${tabla().l
 juzga(!tabla().some(x => !String(x.cuerpo).trim()), "no metió el mensaje en blanco");
 juzga(tabla().filter(x=>x.direccion==="entrada").length === 2, "distinguió lo que entró");
 juzga(tabla().filter(x=>x.direccion==="salida").length === 3, "de lo que salió");
-juzga(tabla().some(x=>x.origen==="whatsapp-doctora"), "y lo que escribió la doctora");
+juzga(tabla().some(x=>x.autor==="Dra. Itzel"), "y lo que escribió la doctora");
 juzga(tabla().every(x=>x.created_at), "cada uno con SU fecha, no la de hoy");
 const rubi = tabla().find(x=>x.cuerpo.includes("agendar"));
 juzga(new Date(rubi.created_at) < new Date(Date.now()-60*3600e3), "la fecha vieja se respetó");
@@ -72,6 +72,21 @@ const t2 = m2.base.tablas.get("mensajes_v2") || [];
 juzga(t2.length === 5, `sin esa columna, igual metió los 5 (metió ${t2.length})`);
 juzga(r3.sinFecha === 5, "y marcó cuántos quedaron sin fecha");
 juzga(r3.fallados === 0, "sin dar nada por perdido");
+
+/* ── y si una columna no existe, tampoco se pierde el mensaje ── */
+const m3 = monta2({ semilla: { mensajes_v2: [] } });
+const antes3 = globalThis.fetch;
+globalThis.fetch = async (url, op = {}) => {
+  const b = String(op.body||"");
+  if (String(url).includes("mensajes_v2") && (op.method||"GET").toUpperCase()==="POST"
+      && (b.includes("created_at") || b.includes("autor")))
+    return new Response(JSON.stringify({message:"Could not find the 'autor' column"}), {status:400});
+  return antes3(url, op);
+};
+await alm.delete("respaldo/mensajes_v2");
+await respaldaPlaticas();
+const t3 = m3.base.tablas.get("mensajes_v2") || [];
+juzga(t3.length === 5, `sin esa columna tampoco se pierde nada (metió ${t3.length})`);
 
 console.log("\n── veredicto ──");
 for (const q of bien) console.log("   ok   "+q);

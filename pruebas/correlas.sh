@@ -8,5 +8,9 @@ for f in pruebas/[0-9]*.mjs; do
   [ "${PIPESTATUS[0]}" != "0" ] && fallo=1
   echo
 done
+echo "═══════════ auditoría de columnas ═══════════"
+node --import ./pruebas/registra.mjs pruebas/05-auditoria.mjs 2>&1 | tail -4 || fallo=1
+[ "${PIPESTATUS[0]}" != "0" ] && fallo=1
+echo
 if [ $fallo -eq 0 ]; then echo "✓ TODO PASA — se puede subir"; else echo "✗ ALGO FALLA — NO SUBIR"; fi
 exit $fallo

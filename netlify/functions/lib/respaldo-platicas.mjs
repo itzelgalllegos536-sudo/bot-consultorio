@@ -47,13 +47,19 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
       const direccion = m.de === "paciente" ? "entrada" : "salida";
       const llave = `${direccion}|${cuerpo}`;
       if (previos.has(llave)) { repetidos++; continue; }
+      /* SOLO las columnas que mensajes_v2 tiene de verdad. Iba
+         'origen', que no existe: PostgREST rechazaba cada insert
+         ("Could not find the 'origen' column") y no se copiaba nada.
+         Estas seis son las que el portal lee de la tabla, o sea las
+         unicas de las que hay evidencia de que existen. 'autor' no
+         entra: el portal lo lee pero nunca lo escribe, asi que lo
+         mas probable es que tampoco este. */
       const base = {
         paciente_id: chat.paciente?.id || null,
         telefono: waId,
         nombre: chat.nombre || null,
         direccion,
         cuerpo,
-        origen: m.de === "doctora" ? "whatsapp-doctora" : "whatsapp-isabella",
       };
       try {
         /* la fecha de verdad del mensaje, no la de hoy: sin esto la
@@ -74,10 +80,19 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
           previos.add(llave);
           metidos++;
           sinFecha++;
+        } catch (eB) {
+        /* ultimo recurso: lo minimo indispensable. Vale mas el
+           mensaje pelon que no tener el mensaje. */
+        try {
+          const { nombre, paciente_id, ...pelon } = base;
+          await sbPost("mensajes_v2", pelon);
+          previos.add(llave);
+          metidos++;
+          sinFecha++;
         } catch (e2) {
           fallados++;
           if (fallados > 25) return { error: "demasiados fallos: " + e2.message, metidos, repetidos, fallados };
-        }
+        } }
       }
     }
   }

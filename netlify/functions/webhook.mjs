@@ -31,14 +31,25 @@ async function copiaEnSuBase(waId, nombre, direccion, cuerpo, pacienteId) {
   const texto = String(cuerpo || "").trim();
   if (!texto) return;
   try {
-    await agenda.sbPost("mensajes_v2", {
+    /* SOLO las columnas que mensajes_v2 tiene. Iba 'origen', que no
+       existe, y PostgREST rechazaba cada copia en silencio: el
+       espejo llevaba sin guardar nada. */
+    const fila = {
       paciente_id: pacienteId || null,
       telefono: waId,
       nombre: nombre || null,
       direccion,
       cuerpo: texto,
-      origen: "whatsapp-isabella",
-    });
+    };
+    try {
+      await agenda.sbPost("mensajes_v2", fila);
+    } catch (e) {
+      /* si alguna columna no existe, se manda lo minimo. El espejo
+         llevaba fallando entero por mandar 'origen', que no esta en
+         la tabla, y no guardaba ni un mensaje. */
+      console.error("Copia completa falló, voy con lo mínimo:", e.message);
+      await agenda.sbPost("mensajes_v2", { telefono: waId, direccion, cuerpo: texto });
+    }
   } catch (e) {
     console.error("No pude copiar el mensaje a mensajes_v2:", e.message);
   }
