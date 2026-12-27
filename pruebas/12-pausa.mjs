@@ -40,6 +40,11 @@ guion.push({ herramientas: [{ nombre: "reanudar", con: { telefono: "664 000 0006
 await entra(webhook, mensajeDe(D, "sigue tú con 664 000 0006", "Dra."));
 juzga(!(await dame("5216640000006")).pausado && !(await dame("526640000006")).pausado, "'sigue tú' despausa la plática viva, no una copia vieja");
 juzga(m.aPacientes.at(-1)?.a === "5216640000006" && /horarios/.test(m.aPacientes.at(-1).texto), "y le contesta de una vez lo que había pedido");
+const { loUltimo } = await import("../netlify/functions/lib/isabella.mjs");
+const L = loUltimo([{ de: "paciente", texto: "para las 12 de la noche" }, { de: "isabella", texto: "A esa hora no tenemos servicio." },
+  { de: "paciente", texto: "entonces el lunes" }, { de: "isabella", texto: "En un momento te contestamos.", inventado: true, pauso: ["en pausa"] }, { de: "paciente", texto: "quiero una cita de prueba" }]);
+juzga(!/12 de la noche/.test(L) && /"entonces el lunes", "quiero una cita de prueba"/.test(L), "sólo contesta lo que falta: el horario que ya se dijo que no queda cerrado");
+juzga(m.alModelo.some((x) => /CONTESTA ESTO: .*cita de prueba/.test(x.system || "")), "y así le llega al modelo");
 const van = m.aPacientes.length;
 guion.push({ herramientas: [{ nombre: "reanudar", con: { telefono: "664 000 0006" } }] }, { texto: "Listo." });
 await entra(webhook, mensajeDe(D, "sigue tú con 664 000 0006", "Dra."));

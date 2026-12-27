@@ -626,7 +626,7 @@ async function atenderMensaje(msg, nombre) {
          la doctora conteste se lo lleva Isabella a la paciente sola:
          el lado de la doctora lee este pendiente en su contexto. */
       const pregunta = paraLaDoctora.map((x) => x.pregunta).filter(Boolean)[0] || "";
-      if (pregunta) chat.esperando = { pregunta, desde: Date.now(), dijo: loQueDijo };
+      if (pregunta) chat.esperando = { pregunta, desde: Date.now(), dijo: loQueDijo, tipo: paraLaDoctora.find((x) => x.pregunta)?.tipo };
       await avisaADoctora(
         `${urge ? "🚨 URGENTE"
             : paraHoy ? "⏱ Quiere cita HOY"

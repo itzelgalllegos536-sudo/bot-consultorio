@@ -47,7 +47,7 @@ export async function sigueCon(chat) {
   const quien = `${chat.nombre || "Paciente"} (+${chat.wa_id})`;
   const paraElla = avisos.filter((x) => ["hablar_con_doctora", "urgente", "no_se", "hoy_mismo"].includes(x.tipo));
   const pregunta = paraElla.map((x) => x.pregunta).filter(Boolean)[0];
-  if (pregunta) chat.esperando = { pregunta, desde: Date.now(), dijo: String(chat.mensajes.filter((m) => m.de === "paciente").at(-1)?.texto || "").slice(0, 200) };
+  if (pregunta) chat.esperando = { pregunta, desde: Date.now(), tipo: paraElla.find((x) => x.pregunta)?.tipo, dijo: String(chat.mensajes.filter((m) => m.de === "paciente").at(-1)?.texto || "").slice(0, 200) };
   if (paraElla.some((x) => x.tipo === "urgente" || x.tipo === "hablar_con_doctora"))
     Object.assign(chat, { pausado: true, pausadoEn: Date.now(), pausadoPor: "isabella" });
 

@@ -280,6 +280,8 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
       });
       const dinero = anticipo
         ? `$${Number(anticipo).toLocaleString("es-MX")} ${moneda || "MXN"}` : null;
+      /* pedia hoy y ya escogio otro dia: esa pregunta ya no va */
+      if (chat.esperando?.tipo === "hoy_mismo") chat.esperando = null;
       salida.opciones = [];
       const suNombre = String(args.nombre || "").trim().split(/\s+/)[0];
       return JSON.stringify({
@@ -302,6 +304,22 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
   }
 
   return "Esa herramienta no existe.";
+}
+
+/* Lo que de verdad falta contestar. Isabella recibe la platica entera, y
+   sin esto se regresaba a temas cerrados: volvio a hablar de una hora a
+   la que ya se le habia dicho que no, cuando ya iban en otros horarios. */
+export function loUltimo(mensajes) {
+  const faltan = [];
+  for (const m of [...(mensajes || [])].reverse()) {
+    if (m.de === "paciente") { faltan.unshift(String(m.texto || "").trim().slice(0, 300)); continue; }
+    if (m.de === "doctora" || !(m.inventado || m.pauso)) break;
+  }
+  const l = faltan.filter(Boolean);
+  if (!l.length) return "";
+  return `CONTESTA ESTO: ${l.slice(-4).map((x) => `"${x}"`).join(", ")}.` +
+    (l.length > 1 ? ` Lo escribió en ese orden. Si a la mitad cambió de idea, vale sólo lo último: lo anterior ya no lo contestes.` : "") +
+    ` Lo de antes es para que entiendas de qué hablan; ya está cerrado. No vuelvas a un horario al que ya se le dijo que no, ni a nada que ya se contestó, salvo que lo pregunte otra vez.\n`;
 }
 
 // Convierte el historial guardado al formato que pide Claude (roles alternados)
@@ -580,6 +598,7 @@ export async function responder(chat) {
     (chat.esperando?.pregunta && Date.now() - Number(chat.esperando.desde || 0) < 24 * 60 * 60000
       ? `PENDIENTE: ya le preguntaste a la doctora "${chat.esperando.pregunta}" y todavía no contesta. No lo vuelvas a registrar. Si la persona insiste en ESO, dile que en un momento se lo confirmas. ` +
         `Todo lo demás lo atiendes normal; si quiere agendar, agéndala.\n` : "") +
+    loUltimo(chat.mensajes) +
     deDondeLlego(chat) +
     (await listaDePrecios(chat.paciente?.idioma === "en")) +
     (await ligaPorMandar(chat)) +
