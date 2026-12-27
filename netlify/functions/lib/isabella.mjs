@@ -3,6 +3,8 @@ import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 import { listarChats, leerChat } from "./comun.mjs";
+import { horariosPara, anotaOfrecidos, hoyNoSePuede, horarioEnPalabras } from "./horarios.mjs";
+import { pule } from "./estilo.mjs";
 import { buscaTipo, cobroPendiente, enDinero, esDeAlta } from "./cobro.mjs";
 
 const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
@@ -26,6 +28,7 @@ const TOOLS = [
           type: "string",
           description: "La pregunta concreta que la doctora tiene que contestar para que tú puedas seguir con la paciente. Una sola, de un renglón. Déjala vacía solo si de verdad no hay nada que preguntar.",
         },
+        hora: { type: "string", description: "Sólo con 'hoy_mismo': la hora que pidió, en 24 horas (medianoche es 00:00, 5:30 pm es 17:30)." },
         detalle: {
           type: "string",
           description:
@@ -77,30 +80,24 @@ const TOOLS = [
   {
     name: "horarios_disponibles",
     description:
-      "Trae los horarios que la doctora puede ofrecer, ya ordenados por conveniencia. Úsala cuando la persona quiera una cita o quiera moverla. Ofrécele TAL CUAL los que te devuelva, sin inventar otros ni cambiar las horas.",
+      "Le ofrece horarios libres al paciente. LOS HORARIOS LE SALEN SOLOS, COMO BOTONES, DEBAJO DE TU MENSAJE: tú NO los escribes. Úsala en cuanto diga qué quiere (una limpieza, una consulta, agendar), cuando pida otro día u hora, o cuando pida más opciones.",
     input_schema: {
       type: "object",
       properties: {
-        tipo: {
-          type: "string",
-          description: "Cuál de los tipos de cita de la lista es, con el nombre TAL CUAL. De ahí sale cuánto tiempo buscar: ponlo siempre que lo sepas.",
-        },
-        duracion_min: {
-          type: "number",
-          description: "Cuánto va a durar, en minutos. SI EL TRATAMIENTO VIENE EN LA LISTA DE TIPOS, DÉJALO VACÍO: la duración sale de ahí sola y es la buena. Sólo lo llenas para algo que no está en la lista: una revisión de primera vez son 45, un tratamiento 120 —el tiempo incluye consentimiento, acomodar, cobrar y limpiar— y una cirugía con especialista 180. Nunca pongas menos para que algo quepa, y nunca le digas a la paciente cuánto dura: eso es cosa de la agenda.",
-        },
-        franja: {
-          type: "string",
-          enum: ["cualquiera", "manana", "tarde"],
-          description: "Solo si la persona pidió mañana o tarde.",
-        },
+        tipo: { type: "string", description: "Cuál de las tres citas de la lista es, con su nombre TAL CUAL. Si no sabes cuál, la de consulta que le toca." },
+        franja: { type: "string", enum: ["cualquiera", "manana", "tarde"], description: "Sólo si pidió mañana o tarde." },
+        fecha: { type: "string", description: "Sólo si pidió un día en particular: 2026-12-28. Sácala del calendario del Contexto." },
+        hora: { type: "string", description: "Sólo si además pidió una hora: 17:00, en 24 horas." },
+        mas_opciones: { type: "boolean", description: "true si pide más horarios o ninguno le gustó." },
+        en_ingles: { type: "boolean", description: "true si la plática va en inglés." },
       },
+      required: ["tipo"],
     },
   },
   {
     name: "apartar_cita",
     description:
-      "Aparta uno de los horarios que te dio horarios_disponibles. Queda como solicitud y después se confirma. Úsala solo cuando la persona haya escogido un horario y te haya dado su nombre completo.",
+      "Agenda uno de los horarios que ya se le ofrecieron. Queda como solicitud y después se confirma. Úsala solo cuando la persona haya escogido un horario y te haya dado su nombre completo.",
     input_schema: {
       type: "object",
       properties: {
@@ -125,8 +122,17 @@ const TOOLS = [
    ajeno o pida "cancela todas las citas", aquí se revisa el teléfono
    antes de mover nada.                                                */
 
-async function ejecutar(nombre, args, chat, avisos) {
+/* ¿Ya se le dijo que se paga por adelantado? La doctora lo pidio: nunca
+   soltarle la liga a alguien que no sabia que habia que pagar. */
+const yaSabeDelPago = (chat) => (chat.mensajes || []).slice(-14).some((m) =>
+  m.de !== "paciente" && /por adelantad|anticipad|in advance|up ?front|prepaid/i.test(String(m.texto || "")));
+
+async function ejecutar(nombre, args, chat, avisos, salida = {}) {
   if (nombre === "registrar_aviso") {
+    if (args.tipo === "hoy_mismo" && (await hoyNoSePuede(args.hora).catch(() => false)))
+      return `NO lo registré: hoy a esa hora no se atiende, y eso no hay que confirmarlo con nadie. Díselo directo y con amabilidad: ` +
+        `"A esa hora no tenemos servicio. Nuestro horario es ${await horarioEnPalabras()}." En este mismo turno usa horarios_disponibles para ofrecerle otros. ` +
+        `No digas que lo vas a confirmar.`;
     avisos.push({ tipo: args.tipo, detalle: args.detalle, pregunta: args.pregunta || "" });
     return "Registrado. La doctora lo verá en su bandeja.";
   }
@@ -207,37 +213,35 @@ async function ejecutar(nombre, args, chat, avisos) {
     }
 
     if (nombre === "horarios_disponibles") {
-      /* La misma fuente que la autoagenda de la página: porDia reparte
-         mañana y tarde y va variando la hora de un día a otro.
-
-         Antes esto llamaba a sugerir(), que da UNA opción por día y
-         siempre la mejor puntuada —y la mejor puntuada es siempre la
-         más temprana—. Resultado: Isabella ofrecía 10:00, 10:00 y
-         10:00 tres días seguidos, y a quien solo puede después de las
-         4 le parecía que nunca hay espacio. La página ya estaba
-         arreglada; esto se había quedado atrás. */
-      const dias = await agenda.porDia({
-        duracion: Number(args.duracion_min) || Number(
-          args.tipo ? (await buscaTipo({ nombre: args.tipo }).catch(() => null))?.duracion_min : 0
-        ) || null,
-        franja: args.franja || "cualquiera",
-        porDia: 2,
-        maxDias: 5,
+      const h = await horariosPara({
+        chat, tipo: args.tipo || "primera vez", franja: args.franja || "cualquiera",
+        fecha: args.fecha || null, hora: args.hora ? String(args.hora).slice(0, 5) : null,
+        mas: Boolean(args.mas_opciones), en: Boolean(args.en_ingles),
       });
-      const opciones = dias.flatMap((d) => d.horas);
-      if (!opciones.length) {
-        return "No hay horarios libres en las próximas dos semanas. Registra un aviso para que la doctora le acomode algo.";
+      if (h.exacta) {
+        salida.opciones = [];
+        return JSON.stringify({ disponible: true, fecha: h.exacta.fecha, hora: h.exacta.hora, cuando: h.exacta.cuando,
+          nota: "Ese horario SÍ está libre. Ya lo escogió: repíteselo y sigue con el paso 2 (costo, pago por adelantado y su nombre)." });
       }
+      if (!h.opciones.length)
+        return "No hay horarios libres en las próximas dos semanas. Registra un aviso con la pregunta para la doctora y dile que en un momento le confirmas.";
+      salida.opciones = h.opciones;
+      salida.duracion = h.duracion;
+      salida.en = Boolean(args.en_ingles);
       return JSON.stringify({
-        opciones,
+        opciones: h.opciones.map(({ fecha, hora, cuando }) => ({ fecha, hora, cuando })),
         nota:
-          "Ofrécele estos horarios con las mismas palabras, y NO inventes otros. " +
-          "No se los eches todos encima: menciona dos o tres, y si le pide " +
-          "mañana o tarde, escoge de esta misma lista los que le queden.",
+          (h.noHabia ? "La hora exacta que pidió no está libre; éstas son las de ese día. " : "") +
+          "Van como BOTONES debajo de tu mensaje. NO escribas ninguna hora ni fecha. Escribe UNA línea: " +
+          "'¡Con gusto! Estos son los horarios disponibles. ¿Cuál prefieres?'. No digas todavía costo ni forma de pago, salvo que lo haya preguntado. " +
+          "Nunca digas que los horarios de antes estaban mal: no lo estaban.",
       });
     }
 
     if (nombre === "apartar_cita") {
+      if (!yaSabeDelPago(chat))
+        return "TODAVÍA NO la agendé: no le has dicho que se paga por adelantado. Primero el paso 2, en un solo mensaje: repítele su horario, " +
+          "dile el costo y que se paga por adelantado para confirmar su cita, y pídele su nombre completo (si ya te lo dio, pregúntale si continúan). Nada de liga todavía.";
       /* Cual de las tres es, y con ella su costo. Entre primera vez y
          seguimiento no decide el modelo: decide si ya es paciente. */
       const en = paciente?.idioma === "en";
@@ -249,7 +253,7 @@ async function ejecutar(nombre, args, chat, avisos) {
         return "NO la aparté: ya es paciente y lo que pide no es seguimiento ni limpieza. " +
           "Dile que en un momento le confirmas su cita, y registra un aviso preguntándole a la doctora qué cita le pone y cuánto se le cobra.";
 
-      const { cita, pagaAnticipo, aprobar, anticipo, moneda, liga } = await agenda.apartar({
+      const { cita, pagaAnticipo, anticipo, moneda, liga, reservaMin } = await agenda.apartar({
         tipoId: tipo.clave,
         en,
         origen: "whatsapp",
@@ -276,21 +280,17 @@ async function ejecutar(nombre, args, chat, avisos) {
       });
       const dinero = anticipo
         ? `$${Number(anticipo).toLocaleString("es-MX")} ${moneda || "MXN"}` : null;
+      salida.opciones = [];
+      const suNombre = String(args.nombre || "").trim().split(/\s+/)[0];
       return JSON.stringify({
-        apartada: true,
+        agendada: true,
         cuando: `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`,
-        duracion_min: cita.duracion_min,
-        paga_anticipo: pagaAnticipo,
-        anticipo: dinero,
+        costo: dinero,
         liga_de_pago: liga || null,
-        la_doctora_confirma: aprobar,
-        /* La liga se le manda AQUI MISMO. Antes se le prometia que
-           la doctora se la mandaba y nadie se la mandaba nunca. */
-        nota: !pagaAnticipo
-          ? "Dile que queda apartada y que se la confirman por aquí. En plural, sin nombrar a la doctora."
-          : liga
-            ? `Queda apartada. Dale la liga TAL CUAL viene en liga_de_pago, en el mismo mensaje, y dile que al pagar ${dinero} queda fija. Nada de "la doctora te la manda": la liga ya la tienes.`
-            : `Queda apartada. NO hay liga todavía: dile que después le mandan la liga por aquí para dejarla fija. Así, "le mandamos", nunca "la doctora te la manda". Y no inventes una liga.`,
+        nota: liga
+          ? `Escríbele sólo esto, en su idioma: "Gracias, ${suNombre}. Aquí puedes realizar tu pago de ${dinero}: ${liga}" y en otro renglón ` +
+            `"Tu horario queda reservado ${reservaMin} minutos mientras realizas tu pago." La liga TAL CUAL. Nada más: ni seguro, ni otra pregunta.`
+          : `La liga no salió. Dile: "Gracias, ${suNombre}. En un momento te enviamos por aquí la liga para tu pago." No inventes una liga.`,
       });
     }
   } catch (e) {
@@ -431,7 +431,9 @@ async function quienEspera() {
     esperando.map((c) =>
       `- **${c.nombre || "+" + c.wa_id}** (${c.wa_id}), ${rato(c.esperando.desde)}. ` +
       `Dijo: "${String(c.esperando.dijo || "").slice(0, 150)}". ` +
-      `Te pregunté: ${c.esperando.pregunta}`
+      `Te pregunté: ${c.esperando.pregunta}` +
+      ((u) => u.length ? ` Después escribió: ${u.map((x) => `"${x}"`).join(", ")} — contéstale también eso.` : "")(
+        (c.mensajes || []).filter((m) => m.de === "paciente" && Number(m.ts) > Number(c.esperando.desde || 0)).slice(-4).map((m) => String(m.texto || "").slice(0, 120)))
     ).join("\n") +
     `\n\nSi su mensaje contesta alguna de éstas, aunque sea de pasada y sin decir a quién: ` +
     `usa contestar_al_que_espera con el número de esa paciente. Tú le redactas el mensaje como le hablas ` +
@@ -502,7 +504,7 @@ async function ligaPorMandar(chat) {
     if (!cobro?.liga) return "";
     if ((chat.mensajes || []).some((m) => String(m.texto || "").includes(cobro.liga))) return "";
     return `\n\n# Falta mandarle su liga\nHace poco le avisamos de su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} ` +
-      `(${cita.tratamiento}), que no está pagada. Contéstale lo que te dijo y, en ese mismo mensaje, dale su liga TAL CUAL para dejarla fija: ` +
+      `(${cita.tratamiento}), que no está pagada. Contéstale lo que te dijo y, en ese mismo mensaje, dale su liga TAL CUAL para confirmar su cita: ` +
       `${enDinero(cobro.monto, cobro.moneda)} ${cobro.liga}. Si quiere cancelarla o cambiarla, no se la mandes: atiende eso primero.`;
   } catch (e) { console.error("Liga por mandar:", e.message); return ""; }
 }
@@ -522,8 +524,8 @@ async function listaDePrecios(en) {
     const nom = en ? t.nombre_en || t.nombre : t.nombre;
     const total = money(t.precio, t.moneda);
     const paga = t.anticipo >= t.precio
-      ? `se paga completo (${total}) al apartar`
-      : `cuesta ${total} y se aparta con ${money(t.anticipo, t.moneda)}; el resto en el consultorio`;
+      ? `${total}, se paga completo por adelantado al agendar`
+      : `cuesta ${total}; se agenda pagando ${money(t.anticipo, t.moneda)} por adelantado y el resto en el consultorio`;
     return `- ${nom}: ${paga}. Dura ${t.duracion_min} minutos.${t.etiqueta ? ` (${t.etiqueta})` : ""}`;
   });
   const politica = await politicaDeCitas(en).catch(() => "");
@@ -533,8 +535,30 @@ async function listaDePrecios(en) {
      paga al otro dia y llega a un horario que ya no es suyo. */
   const minutos = Number(await config_("minutos_apartado", 30)) || 30;
   return `\n\n# Para qué se puede agendar (precios de hoy)\n${renglones.join("\n")}\nEstos son los precios buenos. No los conviertas ni los redondees: dilos como vienen.` +
-    `\n\n# El horario se guarda ${minutos} minutos\nCuando alguien aparta y todavía no paga, su horario se le guarda ${minutos} minutos y después vuelve a quedar libre. Dilo siempre que mandes una liga de pago, sin presionar: es para que no paguen al otro día y se encuentren con que ya no está. Si se les pasó, no es regaño: se les vuelve a buscar lugar.` +
+    `\n\n# El horario queda reservado ${minutos} minutos\nMientras el paciente realiza su pago. Pasado ese tiempo se libera. Se dice sólo al mandar la liga.` +
     (politica ? `\n\n# Cambios y faltas\n${politica}\nSi preguntan qué pasa si no pueden venir o si les devuelven su dinero, contesta esto tal cual, sin suavizarlo ni endurecerlo.` : "");
+}
+
+function momento() {
+  const m = agenda.minutosDeAhora() % 1440, h = agenda.hhmmDeAhora();
+  const saludo = m < 720 ? "buenos días" : m < 1140 ? "buenas tardes" : "buenas noches";
+  return `Son las ${agenda.horaEnPalabras(h)}: el saludo que toca es "${saludo}".`;
+}
+
+/* Los horarios van en los botones. Si de todos modos escribio horas, se
+   quitan esas frases: dos listas en un mensaje es justo lo que confunde. */
+async function sinHoras(texto, opciones, en) {
+  if (!opciones?.length) return texto;
+  const { reglas: r } = await agenda.cargar();
+  const deAtencion = [r.hora_ini, r.hora_fin, r.sabado_hora_ini, r.sabado_hora_fin].map(agenda.horaEnPalabras);
+  const cierre = en ? "These are our available times. Which one do you prefer?" : "Estos son los horarios disponibles. ¿Cuál prefieres?";
+  const horas = (f) => (f.match(/\d{1,2}:\d{2}\s*[ap]\.?\s?m/gi) || []).map((x) => x.replace(/[.\s]/g, "").toLowerCase());
+  const buenas = deAtencion.map((x) => x.replace(/\s/g, "").toLowerCase());
+  const frases = String(texto || "").split(/(?<=[.!?])\s+/);
+  const quedan = frases.filter((f) => horas(f).every((h) => buenas.includes(h)));
+  if (quedan.length === frases.length && texto) return texto;
+  const dicho = quedan.filter((f) => !/\?$/.test(f)).join(" ").trim();
+  return dicho ? `${dicho} ${cierre}` : cierre;
 }
 
 export async function responder(chat) {
@@ -548,6 +572,11 @@ export async function responder(chat) {
     (chat.nombre ? `Nombre de perfil de WhatsApp: ${chat.nombre}. ` : "") +
     `Número: +${chat.wa_id}. ${quien}\n` +
     `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.` +
+    ` ${momento()}\n` +
+    `Horario de atención: ${await horarioEnPalabras().catch(() => "")}.\n` +
+    `Calendario: ${Array.from({ length: 14 }, (_, k) => agenda.sumaDias(agenda.hoyISO(), k)).map((f) => `${agenda.fechaEnPalabras(f)} = ${f}`).join("; ")}.\n` +
+    (chat.elegido && Date.now() - Number(chat.elegido.ts || 0) < 60 * 60000
+      ? `ACABA DE ESCOGER con el botón: ${agenda.fechaEnPalabras(chat.elegido.fecha)} a las ${agenda.horaEnPalabras(chat.elegido.hora)} (fecha ${chat.elegido.fecha}, hora ${chat.elegido.hora}). Sigue el paso 2 si aún no lo haces.\n` : "") +
     deDondeLlego(chat) +
     (await listaDePrecios(chat.paciente?.idioma === "en")) +
     (await ligaPorMandar(chat)) +
@@ -563,12 +592,16 @@ export async function responder(chat) {
     traza.push({ paso: "sin lista de citas",
                  razon: "agenda_tipos_v2 vino vacía: Isabella se quedó sin precios ni tipos que ofrecer" });
 
-  const texto = await vuelta({
+  const salida = {};
+  let texto = await vuelta({
     system: SYSTEM_PROMPT + contexto,
     tools: TOOLS,
     messages,
-    ejecuta: (nombre, args) => ejecutar(nombre, args, chat, avisos),
+    ejecuta: (nombre, args) => ejecutar(nombre, args, chat, avisos, salida),
     traza,
   });
-  return { texto, avisos, traza };
+  const opciones = salida.opciones || [];
+  texto = await pule(await sinHoras(texto, opciones, salida.en));
+  anotaOfrecidos(chat, opciones, salida.duracion);
+  return { texto, avisos, traza, opciones, en: salida.en };
 }

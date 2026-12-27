@@ -45,10 +45,10 @@ const boton=(wa,t)=>({entry:[{changes:[{value:{metadata:{phone_number_id:"000"},
 const dichoA=(w)=>m.aPacientes.filter(x=>String(x.a)===w&&!/^(recordatorio_cita|segundo_aviso)$/.test(x.texto)).map(x=>x.texto).join("\n");
 await entra(webhook,boton("5216645550001","Confirmo"));
 const ana=dichoA("5216645550001"); console.log("── a Ana ──\n"+ana);
-juzga(/confirmada/.test(ana)&&/pay\.clip\.mx/.test(ana)&&/\$299 MXN/.test(ana),"Ana confirma y en ese momento recibe la liga con el monto");
+juzga(/Gracias por confirmar/.test(ana)&&/por adelantado/.test(ana)&&/pay\.clip\.mx/.test(ana)&&/\$299 MXN/.test(ana),"Ana confirma y en ese momento recibe la liga con el monto");
 await entra(webhook,boton("5216645550004","Confirmo"));
 const libre=dichoA("5216645550004"); console.log("── a la que no debe ──\n"+libre);
-juzga(/confirmada/.test(libre)&&!/clip|anticipo/i.test(libre),"a la que ya pagó no se le vuelve a cobrar");
+juzga(/Gracias por confirmar/.test(libre)&&!/clip|anticipo/i.test(libre),"a la que ya pagó no se le vuelve a cobrar");
 await entra(webhook,boton("5216645550005","Confirmo"));
 juzga(/En un momento te mandamos/.test(dichoA("5216645550005")),"sin monto: no se inventa, se le dice que ahorita se la mandan");
 juzga(m.aDoctora.some(x=>/Sin Monto/.test(x.texto)&&/no dice de cuánto/.test(x.texto)),"y a la doctora se le avisa que falta");

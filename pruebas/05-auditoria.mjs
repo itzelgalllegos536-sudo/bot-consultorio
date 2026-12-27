@@ -6,7 +6,7 @@
 
    De aquí salió el error que tiró el respaldo entero: 'origen' no
    existe en mensajes_v2. */
-import { montaMundo, mensajeDe, entra, entorno } from "./mundo.mjs";
+import { montaMundo, mensajeDe, entra, entorno, yaLeDijoDelPago } from "./mundo.mjs";
 entorno();
 
 /* El esquema de verdad, sacado del SQL Editor de la doctora.
@@ -43,6 +43,7 @@ globalThis.fetch = async (url, op = {}) => {
 };
 
 const { default: webhook } = await import("../netlify/functions/webhook.mjs");
+await yaLeDijoDelPago("5216649876543");
 await entra(webhook, mensajeDe("5216649876543", "si, el lunes a las 4", "Prueba Auditoria"));
 
 /* y el respaldo, que es el que tronó */

@@ -52,13 +52,23 @@ const TIPOS_DE_RESPALDO = [
    decide cual es cual. */
 export function claseDe(nombre) {
   const n = String(nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  if (!n || /especialista|specialist|virtual|prueba|paquete|package|profunda|deep/.test(n)) return null;
+  /* la de la doctora, para probar el cobro completo con $1 */
+  if (/\bprueba\b/.test(n)) return "prueba";
+  if (!n || /especialista|specialist|virtual|paquete|package|profunda|deep/.test(n)) return null;
   if (/limpieza|profilaxis|cleaning/.test(n)) return "limpieza";
   if (/valoracion|primera (vez|visita)|diagnostico|first|check-?up/.test(n)) return "primera";
   if (/revision|seguimiento|control|follow/.test(n)) return "seguimiento";
   if (/consult/.test(n)) return "primera";
   return null;
 }
+
+/* La cita de prueba no se le ensena a nadie: ni en la pagina ni en la
+   lista de Isabella. Solo sale si se pide por su nombre. */
+export const citaDePrueba = () => ({
+  clave: "prueba", clase: "prueba", nombre: "Cita de prueba", nombre_en: "Test appointment",
+  duracion_min: 15, precio: 1, anticipo: 1, anticipo_pct: 100, franja: null,
+  moneda: "MXN", descripcion: "", etiqueta: "", liga: null,
+});
 
 function lasTres(lista, en, cambio) {
   return TIPOS_DE_RESPALDO.map((r) => {
@@ -169,7 +179,7 @@ export async function tiposDeCita(en = false) {
         ? publicos.includes(nom.toLowerCase())
         : porDefecto(nom);
       /* las tres pasan aunque falten en tipos_publicos */
-      if (!sale && !claseDe(nom)) continue;
+      if (claseDe(nom) === "prueba" || (!sale && !claseDe(nom))) continue;
       const delCat = cat[t.catalogo_id] || null;
       /* El catálogo trae el precio NORMAL. Una promoción es temporal
          y no vive ahí: va en precio_promo del tipo de cita y gana

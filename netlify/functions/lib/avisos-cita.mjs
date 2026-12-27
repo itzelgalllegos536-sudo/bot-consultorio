@@ -63,17 +63,31 @@ const dinero = (n, m) =>
   (m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`;
 
 /* ── el texto, cuando sí se puede escribir libre ─────────────────── */
-function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en, dra = DRA }) {
-  const n = String(nombre || "").split(" ")[0];
-  const DRA = dra;
+const MAPA = "https://share.google/cOq4crKpGiykG6nUD";
+const DIRECCION = "Calz. Defensores de Baja California 40, Buena Vista, Tijuana";
+
+function textoParaPaciente({ nombre, cuando, pagado, monto, moneda, en, dra = DRA, tratamiento = "" }) {
+  const n = String(nombre || "").trim().split(/\s+/)[0];
+  const $ = `${dinero(monto, moneda)}${String(moneda || "MXN").toUpperCase() === "USD" ? "" : " MXN"}`;
+  const Cuando = cuando.charAt(0).toUpperCase() + cuando.slice(1);
+  const que = tratamiento ? `🦷 ${tratamiento}\n` : "";
   if (en) {
-    return pagado
-      ? `Hi ${n}, your payment of ${dinero(monto, moneda)} came through and your visit with ${DRA} is confirmed.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nThere's a 15-minute grace period. If anything changes, just message me here.`
-      : `Hi ${n}, your appointment with ${DRA} is booked.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nThere's a 15-minute grace period. If anything changes, just message me here.`;
+    const d = String(dra).replace(/^Dra\.\s*/i, "Dr. ");
+    return (pagado
+      ? `Thank you, ${n}. We received your payment of ${$} and your appointment with ${d} is confirmed.`
+      : `Hi ${n}, your appointment with ${d} is scheduled.`) +
+      `\n\n${que}📅 ${Cuando}\n📍 ${DIRECCION}\n${MAPA}\n\n` +
+      `There is a 15-minute grace period.` +
+      (pagado ? ` You can reschedule with 24 hours' notice.` : "") +
+      `\nIf you have any questions, message us here.` + (pagado ? " See you soon!" : "");
   }
-  return pagado
-    ? `Hola ${n}, tu pago de ${dinero(monto, moneda)} entró y tu cita con la ${DRA} quedó confirmada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`
-    : `Hola ${n}, tu cita con la ${DRA} quedó agendada.\n\n📅 ${cuando}\n📍 Calz. Defensores de Baja California 40, Buena Vista, Tijuana\n\nHay 15 minutos de tolerancia. Si algo cambia, escríbeme por aquí.`;
+  return (pagado
+    ? `Gracias, ${n}. Recibimos tu pago de ${$} y tu cita con la ${dra} quedó confirmada.`
+    : `Hola, ${n}. Tu cita con la ${dra} quedó agendada.`) +
+    `\n\n${que}📅 ${Cuando}\n📍 ${DIRECCION}\n${MAPA}\n\n` +
+    `Contamos con 15 minutos de tolerancia.` +
+    (pagado ? ` Puedes cambiar tu cita avisando con 24 horas de anticipación.` : "") +
+    `\nSi tienes alguna duda, escríbenos por aquí.` + (pagado ? " ¡Te esperamos!" : "");
 }
 
 /* Por que no se pudo mandar la ultima plantilla. Se guarda para que
@@ -143,11 +157,13 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
     /* sin el mapa se asume español, que es lo más común */
   }
 
-  const cuando = `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
+  const cuando = en
+    ? `${agenda.fechaEnPalabras(cita.fecha, true)} at ${agenda.horaEnPalabras(cita.hora)}`
+    : `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`;
   /* La política va en el WhatsApp solo cuando ya pagó: es el momento
      en que el dinero ya cambió de manos y donde de verdad importa que
      la haya leído. Antes de pagar la lee en la página. */
-  const politica = pagado ? await politicaDeCitas(en).catch(() => "") : "";
+  const politica = "";   // la completa va en el correo; aqui solo lo de las 24 horas
   const dra = draDe(cita);
   /* con la ventana abierta la liga va de una vez; con la plantilla no
      cabe, y sale en cuanto conteste */
@@ -160,10 +176,10 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
       if (!c?.liga) return "";
       return en
         ? `\n\nTo secure your spot, pay ${enDinero(c.monto, c.moneda)} here:\n${c.liga}`
-        : `\n\nPara dejarla fija, tu pago de ${enDinero(c.monto, c.moneda)} es aquí:\n${c.liga}`;
+        : `\n\nLa cita se confirma con tu pago por adelantado de ${enDinero(c.monto, c.moneda)}. Puedes realizarlo aquí:\n${c.liga}`;
     } catch (e) { console.error("Liga en la confirmación:", e.message); return ""; }
   };
-  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en, dra }) +
+  const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en, dra, tratamiento: cita.tratamiento }) +
     (politica ? `\n\n${politica}` : "");
 
   try {

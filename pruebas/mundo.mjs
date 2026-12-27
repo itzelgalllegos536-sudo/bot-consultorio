@@ -17,8 +17,8 @@ export function montaMundo({ semilla = {}, guion = [] } = {}) {
     if (u.includes("graph.facebook.com")) {
       const cuerpo = JSON.parse(opciones.body || "{}");
       if (cuerpo.status === "read") return new Response("{}", { status: 200 });
-      const texto = cuerpo.text?.body ?? cuerpo.template?.name ?? "(sin texto)";
-      (String(cuerpo.to) === DOCTORA ? aDoctora : aPacientes).push({ a: cuerpo.to, texto });
+      const texto = cuerpo.text?.body ?? cuerpo.interactive?.body?.text ?? cuerpo.template?.name ?? "(sin texto)";
+      (String(cuerpo.to) === DOCTORA ? aDoctora : aPacientes).push({ a: cuerpo.to, texto, tipo: cuerpo.type, botones: (cuerpo.interactive?.action?.buttons || []).map((b) => b.reply).concat((cuerpo.interactive?.action?.sections || []).flatMap((x) => x.rows)) });
       return new Response(JSON.stringify({ messages: [{ id: "wamid.X" + Math.random() }] }), { status: 200 });
     }
 
@@ -93,4 +93,15 @@ export function entorno() {
     WA_TEMPLATE_SEGUNDO: "segundo_aviso",
     WA_TEMPLATE_LIBERADA: "cita_liberada",
   });
+}
+
+/* La platica ya va en que se le dijo costo y pago por adelantado. */
+export async function yaLeDijoDelPago(...numeros) {
+  const { getStore } = await import("./blobs-falsos.mjs");
+  for (const wa of numeros) {
+    const chat = (await getStore({ name: "chats" }).get(`chat/${wa}`, { type: "json" })) ||
+      { wa_id: wa, nombre: "", mensajes: [], avisos: [], ultimoMensajePaciente: 0 };
+    chat.mensajes.push({ de: "isabella", texto: "Tiene un costo y se paga por adelantado para confirmar tu cita.", ts: Date.now() });
+    await getStore({ name: "chats" }).setJSON(`chat/${wa}`, chat);
+  }
 }

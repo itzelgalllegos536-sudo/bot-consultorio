@@ -31,6 +31,8 @@ const m = montaMundo({ semilla: SEMILLA, guion: [
   { herramientas: [{ nombre:"contestar_al_que_espera", con: {
       telefono:"6645602556",
       texto:"¡Claro que sí! 🙂 Te puedo dar el lunes a la 1:30 para tu limpieza. ¿Te late?" } }] },
+  /* '¿Te late?' no pasa: el corrector lo reescribe */
+  { texto:"¡Claro que sí! Tenemos disponible el lunes a la 1:30 para tu limpieza. ¿Te gustaría agendar una cita?" },
   { texto: "Listo, ya le dije a Rubi." },
 ]});
 

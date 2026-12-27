@@ -1,6 +1,6 @@
 /* LAS TRES CITAS, SIEMPRE CON SU LIGA Y SU COSTO.
    Primera vez $300 · seguimiento $200 · limpieza $599. */
-import { montaMundo, entorno, entra, mensajeDe } from "./mundo.mjs";
+import { montaMundo, entorno, entra, mensajeDe, yaLeDijoDelPago } from "./mundo.mjs";
 import { getStore } from "./blobs-falsos.mjs";
 entorno();
 const bien=[], mal=[]; const juzga=(c,q)=>(c?bien:mal).push(q);
@@ -26,6 +26,7 @@ const m=montaMundo({semilla:{
          {texto:"va"}]});
 const base=m.base.tablas; const citas=()=>base.get("citas_v2");
 const { default: webhook }=await import("../netlify/functions/webhook.mjs");
+await yaLeDijoDelPago("5216647770001","5216647770002","5216647770003","5216647770004");
 const dice=(wa,t,n)=>entra(webhook,mensajeDe(wa,t,n));
 await dice("5216647770001","quiero cita","Nora"); await dice("5216647770002","quiero cita","Paula");
 await dice("5216647770003","limpieza","Lola"); await dice("5216647770004","consulta","Nuevo");
@@ -61,6 +62,9 @@ const r=await pag({accion:"apartar",nombre:"Pepe Pagina",telefono:"6647770009",e
 const pc=de("09:00"); juzga(r.anticipo===300&&/clip/.test(r.liga_pago||"")&&pc?.duracion_min===45&&pc?.apartada_hasta&&pc?.doctora==="itzel","por la página: $300, liga, duración, doctora y apartado completos");
 juzga(citas().filter(c=>c.hora==="09:00").length===1,"y una sola cita");
 
+const { buscaTipo }=await import('../netlify/functions/lib/cobro.mjs');
+const pr=await buscaTipo({nombre:'Cita de prueba',deAlta:true}); juzga(pr?.precio===1&&pr.anticipo===1&&!lista.some(t=>/prueba/i.test(t.nombre)),'la cita de prueba cuesta $1 y no aparece en la página');
+juzga((await buscaTipo({nombre:'una prueba',deAlta:false}))?.clase==='prueba'&&(await buscaTipo({nombre:'limpieza'}))?.clase==='limpieza','y no se confunde con las otras');
 /* mover una cita: antes tronaba por movida_en */
 const { ejecutaDoctora }=await import("../netlify/functions/lib/doctora.mjs");
 const src=(await import("node:fs")).readFileSync("netlify/functions/lib/doctora.mjs","utf8"); juzga(!/movida_en|falto_en/.test(src),"mover una cita ya no usa columnas que no existen");

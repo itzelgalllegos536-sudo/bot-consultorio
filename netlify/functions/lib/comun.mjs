@@ -67,6 +67,27 @@ export async function enviarTexto(to, body) {
   return data;
 }
 
+/** Mensaje con horarios para tocar. Hasta 3 van como botones a la
+ *  vista; de 4 a 10, en una lista que se abre. Si Meta no lo acepta, sale
+ *  escrito: el paciente nunca se queda sin sus horarios. */
+export async function enviarOpciones(to, body, opciones, en = false) {
+  const interactive = opciones.length <= 3
+    ? { type: "button", body: { text: body },
+        action: { buttons: opciones.map((o) => ({ type: "reply", reply: { id: o.id, title: o.boton.slice(0, 20) } })) } }
+    : { type: "list", body: { text: body },
+        action: { button: en ? "See times" : "Ver horarios",
+          sections: [{ title: en ? "Available times" : "Horarios disponibles",
+            rows: opciones.slice(0, 10).map((o) => ({ id: o.id, title: o.boton.slice(0, 24) })) }] } };
+  const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.WA_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messaging_product: "whatsapp", to, type: "interactive", interactive }),
+  });
+  if (r.ok) return r.json().catch(() => ({}));
+  console.error("Meta no aceptó los botones:", r.status, await r.text().catch(() => ""));
+  return enviarTexto(to, `${body}\n\n${opciones.map((o) => `• ${o.cuando}`).join("\n")}`);
+}
+
 /**
  * Manda una plantilla aprobada por Meta.
  * Es la ÚNICA forma de escribirle a alguien que no nos ha escrito en las

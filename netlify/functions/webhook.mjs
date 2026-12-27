@@ -4,12 +4,14 @@ import {
   guardarChat,
   yaVisto,
   enviarTexto,
+  enviarOpciones,
   marcarLeido,
   descargarMedia,
   ventanaAbierta,
 } from "./lib/comun.mjs";
 import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
+import { conOpciones } from "./lib/horarios.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
@@ -118,7 +120,18 @@ function textoDelMensaje(msg) {
        adivinar. */
     case "button":
       return { texto: msg.button?.text || "", deBoton: true };
-    case "interactive":
+    case "interactive": {
+      /* toco un horario: el boton trae la fecha y la hora exactas, asi
+         que no hay nada que interpretar */
+      const toque = msg.interactive?.button_reply || msg.interactive?.list_reply || {};
+      const [que, fecha, hora] = String(toque.id || "").split("|");
+      if (que === "cita" && fecha && hora) {
+        const en = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)/.test(String(toque.title || ""));
+        return {
+          texto: `${agenda.fechaEnPalabras(fecha, en)} ${en ? "at" : "a las"} ${agenda.horaEnPalabras(hora)}`,
+          elegido: { fecha, hora, ts: Date.now() },
+        };
+      }
       return {
         texto:
           msg.interactive?.button_reply?.title ||
@@ -126,6 +139,7 @@ function textoDelMensaje(msg) {
           "",
         deBoton: true,
       };
+    }
     default:
       return { texto: `[Mensaje de tipo ${msg.type}]` };
   }
@@ -185,12 +199,13 @@ async function atiendeFoto(msg, chat) {
 
 /** Le escribe a un paciente de parte de la doctora. Solo dentro de las 24 h
  *  que permite WhatsApp; si ya se cerró esa ventana, devuelve false. */
-async function mandaAlPaciente(telefono, cuerpo) {
+async function mandaAlPaciente(telefono, cuerpo, opciones = []) {
   try {
     const suyo = await leerChat(String(telefono).replace(/\D/g, ""));
     if (!ventanaAbierta(suyo)) return false;
-    await enviarTexto(telefono, cuerpo);
-    suyo.mensajes.push({ de: "doctora", texto: cuerpo, ts: Date.now() });
+    if (opciones.length) await enviarOpciones(telefono, cuerpo, opciones);
+    else await enviarTexto(telefono, cuerpo);
+    suyo.mensajes.push({ de: "doctora", texto: conOpciones(cuerpo, opciones), ts: Date.now() });
     await guardarChat(suyo);
     return true;
   } catch (e) {
@@ -257,7 +272,8 @@ async function atenderMensaje(msg, nombre) {
     console.error("No pude revisar si es del consultorio:", e.message);
   }
 
-  let { texto, media, deBoton } = textoDelMensaje(msg);
+  let { texto, media, deBoton, elegido } = textoDelMensaje(msg);
+  if (elegido) chat.elegido = elegido;
   if (quien && msg.type === "image") {
     const leido = await atiendeFoto(msg, chat);
     if (leido) texto = (msg.image?.caption ? msg.image.caption + "\n" : "") + leido;
@@ -406,12 +422,12 @@ async function atenderMensaje(msg, nombre) {
             : cobro.liga
               ? (en
                 ? `\n\nTo secure your spot, your payment of ${enDinero(cobro.monto, cobro.moneda)} is still pending. You can pay here:\n${cobro.liga}`
-                : `\n\nPara dejarla fija falta tu pago de ${enDinero(cobro.monto, cobro.moneda)}. Lo puedes hacer aquí:\n${cobro.liga}`)
+                : `\n\nLa cita se confirma con tu pago por adelantado de ${enDinero(cobro.monto, cobro.moneda)}. Puedes realizarlo aquí:\n${cobro.liga}`)
               : (en ? `\n\nWe'll send you the payment link here in a moment.`
                     : `\n\nEn un momento te mandamos por aquí tu liga de pago.`);
           const gracias = (en
             ? `Thank you! Your appointment on ${cuandoEl} is confirmed. If anything changes, just message me here.`
-            : `Listo, tu cita del ${cuandoEl} queda confirmada. Si algo cambia, escríbeme por aquí.`) + dePago;
+            : `¡Gracias por confirmar! Te esperamos el ${cuandoEl}. Si necesitas algún cambio, escríbenos por aquí.`) + dePago;
           await enviarTexto(waId, gracias);
           chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
         await copiaEnSuBase(waId, chat.nombre, "salida", gracias, chat.paciente?.id);
@@ -491,7 +507,7 @@ async function atenderMensaje(msg, nombre) {
       const ultima = [...(chat.mensajes || [])].reverse()
         .find((m) => m.de === "isabella" || m.de === "doctora");
       if (!ultima || Date.now() - Number(ultima.ts || 0) > ESPERA) {
-        const aviso = "Ya casi te contestamos, sigue pendiente 🙂";
+        const aviso = "Gracias por tu paciencia. En un momento te contestamos.";
         await enviarTexto(waId, aviso);
         chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now(), inventado: true, pauso: ["en pausa"] });
         await copiaEnSuBase(waId, chat.nombre, "salida", aviso, chat.paciente?.id);
@@ -503,7 +519,7 @@ async function atenderMensaje(msg, nombre) {
   }
 
   try {
-    const { texto: respuesta, avisos, traza } = await responder(chat);
+    const { texto: respuesta, avisos, traza, opciones = [], en: enIngles } = await responder(chat);
     for (const a of avisos) {
       // lo que ya quedó resuelto solo (una confirmación de cita) se guarda
       // como visto, para que la bandeja muestre nada más lo que sí hay que atender
@@ -617,10 +633,13 @@ async function atenderMensaje(msg, nombre) {
     if (!aMandar && paraLaDoctora.length) {
       aMandar = paraLaDoctora.some((x) => x.tipo === "urgente")
         ? "Gracias por escribir. Ya estamos viendo tu mensaje; en un momento te contestamos por aquí."
-        : "Gracias por escribir 🙂 Déjame confirmarlo y te contesto en un momento.";
+        : "Gracias por escribirnos. Permíteme confirmarlo, en un momento te contesto.";
     }
     if (aMandar) {
-      await enviarTexto(waId, aMandar);
+      const llevaBotones = respuesta ? opciones : [];
+      if (llevaBotones.length) await enviarOpciones(waId, aMandar, llevaBotones, enIngles);
+      else await enviarTexto(waId, aMandar);
+      aMandar = conOpciones(aMandar, llevaBotones);
       chat.mensajes.push({
         de: "isabella", texto: aMandar, ts: Date.now(),
         /* por que contesto lo que contesto: que herramientas uso, con

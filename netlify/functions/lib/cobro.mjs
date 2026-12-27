@@ -4,7 +4,7 @@
    plantilla, el paciente contesta, se abre la ventana de 24 horas, y
    ahi se le manda la liga. Esto la busca, y si no hay, la hace. */
 import * as agenda from "./agenda.mjs";
-import { tiposDeCita, claseDe } from "./tipos.mjs";
+import { tiposDeCita, claseDe, citaDePrueba } from "./tipos.mjs";
 import { ligaDeClip, estadoDeClip } from "./clip.mjs";
 
 /** ¿Ya es paciente dado de alta? De eso depende si su consulta es de
@@ -33,6 +33,7 @@ export async function esDeAlta(pacienteId, { antesDe = null, menos = null } = {}
 /** Cual de las tres es. deAlta decide entre primera vez y seguimiento,
  *  aunque la persona -o el modelo- haya dicho la otra. */
 export async function buscaTipo({ id = null, nombre = "", deAlta = null, en = false } = {}) {
+  if (id === "prueba" || claseDe(nombre) === "prueba") return citaDePrueba();
   const lista = await tiposDeCita(en);
   let t = (id && lista.find((x) => String(x.clave) === String(id))) || null;
   if (!t) {

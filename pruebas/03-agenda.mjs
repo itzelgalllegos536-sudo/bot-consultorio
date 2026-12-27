@@ -2,7 +2,7 @@
    Alguien que la doctora no conoce aparta por WhatsApp. Lo que paso
    de verdad: la cita quedo sin expediente y a la doctora nunca le
    sono nada. Las dos cosas se verifican aqui. */
-import { montaMundo, mensajeDe, entra, entorno } from "./mundo.mjs";
+import { montaMundo, mensajeDe, entra, entorno, yaLeDijoDelPago } from "./mundo.mjs";
 entorno();
 
 const SEMILLA = {
@@ -30,6 +30,7 @@ const m = montaMundo({ semilla: SEMILLA, guion: [
 ]});
 
 const { default: webhook } = await import("../netlify/functions/webhook.mjs");
+await yaLeDijoDelPago("5216641234567");
 await entra(webhook, mensajeDe("5216641234567", "si, el lunes a las 4 porfa", "Cristian V."));
 
 const bien=[], mal=[];

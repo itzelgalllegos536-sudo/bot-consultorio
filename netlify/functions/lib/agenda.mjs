@@ -401,7 +401,7 @@ export async function marcarRecordatorio(id, cual) {
 /** Todos los huecos que cumplen las reglas, con su puntaje, sin recortar.
  *  De aquí comen las dos vistas: las 3 sugerencias de siempre y la del
  *  calendario del mes. */
-async function candidatos({ duracion = null, doctora = "itzel", franja = "cualquiera" } = {}) {
+export async function candidatos({ duracion = null, doctora = "itzel", franja = "cualquiera" } = {}) {
   const { reglas, bloqueos } = await cargar();
   duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
   const hoy = hoyISO();
@@ -630,8 +630,8 @@ export async function apartar({
   let tipo = null;
   if (tipoId) {
     try {
-      const { tiposDeCita } = await import("./tipos.mjs");
-      tipo = (await tiposDeCita(en)).find((x) => String(x.clave) === String(tipoId)) || null;
+      const { tiposDeCita, citaDePrueba } = await import("./tipos.mjs");
+      tipo = tipoId === "prueba" ? citaDePrueba() : (await tiposDeCita(en)).find((x) => String(x.clave) === String(tipoId)) || null;
     } catch (e) {
       console.error("No pude leer el tipo", tipoId, "-", e.message);
     }
@@ -656,7 +656,7 @@ export async function apartar({
 
   /* El monto sale del mismo tipo que usa la pagina: asi el anticipo
      de WhatsApp y el de la pagina son el mismo numero. */
-  let montoAnticipo = 0, monedaAnticipo = "MXN", ligaPago = null, refPago = null;
+  let montoAnticipo = 0, monedaAnticipo = "MXN", ligaPago = null, refPago = null, reservaMin = 30;
   if (pagaAnticipo && tipo) {
     montoAnticipo = Math.round((Number(tipo.anticipo) || 0) * 100) / 100;
     monedaAnticipo = tipo.moneda || "MXN";
@@ -771,10 +771,15 @@ export async function apartar({
       }
     }
     if (ligaPago) {
+      const { config_ } = await import("./tipos.mjs");
+      reservaMin = Number(await config_("minutos_apartado", 30)) || 30;
       try {
         await sbPatch("citas_v2", `id=eq.${unaCita.id}`, {
           pago_liga: ligaPago, pago_estado: "pendiente",
           ...(refPago ? { pago_ref: refPago } : {}),
+          /* se le dice que su horario queda reservado media hora, asi que
+             tiene que ser cierto: seguimiento.mjs lo libera */
+          apartada_hasta: new Date(Date.now() + reservaMin * 60000).toISOString(),
         });
       } catch (e) {
         console.error("No pude guardar la liga en la cita:", e.message);
@@ -784,7 +789,7 @@ export async function apartar({
 
   return {
     cita, pagaAnticipo, aprobar: Boolean(reglas.aprobar_antes),
-    anticipo: montoAnticipo, moneda: monedaAnticipo, liga: ligaPago,
+    anticipo: montoAnticipo, moneda: monedaAnticipo, liga: ligaPago, reservaMin,
   };
 }
 

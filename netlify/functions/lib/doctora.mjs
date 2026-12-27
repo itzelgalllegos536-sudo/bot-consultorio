@@ -21,6 +21,8 @@ import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
 import { leerChat, guardarChat, listarChats } from "./comun.mjs";
 import { copiaEnSuBase } from "./espejo.mjs";
 import { destinoWa } from "./telefono.mjs";
+import { horariosPara, anotaOfrecidos, conOpciones } from "./horarios.mjs";
+import { pule } from "./estilo.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -313,6 +315,8 @@ const TOOLS_BASE = [
       type: "object",
       properties: {
         duracion_min: { type: "number", description: "Cuanto le toma ese tratamiento en minutos. Si no sabes, dejalo vacio: se usan los 120 de la doctora. Nunca pongas menos para que quepa." },
+        tipo: { type: "string", description: "Si es valoración, seguimiento o limpieza, dilo aquí: la duración sale sola." },
+        fecha: { type: "string", description: "Sólo si pidió un día en particular (2026-12-28)." },
         franja: { type: "string", description: "manana, tarde o cualquiera" },
         doctora: { type: "string", description: "itzel o karina. Si no dice, itzel." },
       },
@@ -412,7 +416,9 @@ const TOOLS_BASE = [
       type: "object",
       properties: {
         telefono: { type: "string", description: "El número de la paciente que está esperando, como viene en la lista de quién espera." },
-        texto: { type: "string", description: "El mensaje para la paciente, redactado como le habla Isabella a las pacientes: corto, cálido, sin reenviarle las palabras de la doctora tal cual y sin contarle que se le preguntó a nadie." },
+        texto: { type: "string", description: "El mensaje para la paciente, redactado como le habla Isabella a las pacientes: corto, amable y con vocabulario cuidado, SIN saludar otra vez (ya venían platicando), contestando también lo último que escribió, sin reenviarle las palabras de la doctora tal cual y sin contarle que se le preguntó a nadie." },
+        con_horarios: { type: "boolean", description: "true si hay que ofrecerle horarios. Le salen como botones debajo del mensaje: NO los escribas en el texto. En el texto sólo va una hora si la doctora la dio ella misma." },
+        tipo: { type: "string", description: "Con con_horarios: qué cita quiere (valoración, seguimiento o limpieza)." },
       },
       required: ["telefono", "texto"],
     },
@@ -818,9 +824,12 @@ async function corre(nombre, a, quien, ctx) {
     if (nombre === "opciones_de_cita") {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
       const { reglas } = await agenda.cargar();
-      const opciones = await agenda.sugerir({
-        duracion: await duracionDe(a.duracion_min),
-        franja: a.franja || "cualquiera",
+      /* la misma cuenta que usa Isabella con los pacientes */
+      const { opciones } = await horariosPara({
+        tipo: a.tipo || "",
+        duracion: Number(a.duracion_min) || (a.tipo ? null : await duracionDe(null)),
+        franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
+        fecha: a.fecha || null,
         doctora: a.doctora || "itzel",
       });
       const h = agenda.horarioDe(hoy(), reglas);
@@ -932,17 +941,23 @@ async function corre(nombre, a, quien, ctx) {
 
     if (nombre === "contestar_al_que_espera") {
       const diez = soloDigitos(a.telefono || "");
-      const cuerpo = String(a.texto || "").trim();
+      const cuerpo = await pule(String(a.texto || "").trim());
       if (!cuerpo) return "¿Qué le digo? Pregúntaselo.";
       if (diez.length < 10) return "Ese teléfono se ve incompleto.";
       /* el chat se guarda con el wa_id de Mexico, que varia */
       for (const posible of ["521" + diez.slice(-10), "52" + diez.slice(-10), "1" + diez.slice(-10), diez]) {
         const chat = await leerChat(posible);
         if (!chat || !Array.isArray(chat.mensajes) || !chat.mensajes.length) continue;
-        const mandado = await enviar(posible, cuerpo);
+        let opciones = [];
+        if (a.con_horarios) {
+          const h = await horariosPara({ chat, tipo: a.tipo || "primera vez" });
+          opciones = h.opciones;
+          anotaOfrecidos(chat, opciones, h.duracion);
+        }
+        const mandado = await enviar(posible, cuerpo, opciones);
         if (!mandado)
           return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada.";
-        chat.mensajes.push({ de: "isabella", texto: cuerpo, ts: Date.now() });
+        chat.mensajes.push({ de: "isabella", texto: conOpciones(cuerpo, opciones), ts: Date.now() });
         /* el pendiente se cierra y la conversacion sigue: las dos
            cosas juntas, que es lo que se olvidaba hacer a mano */
         chat.pausado = false;
@@ -1477,8 +1492,8 @@ async function corre(nombre, a, quien, ctx) {
       }
 
       const texto =
-        `¡Listo! La doctora sí te puede atender hoy a las ${aLaHora}. 🙂\n\n` +
-        `Para dejarla apartada necesitamos el pago de ${cuanto} aquí:\n${liga.url}\n\n` +
+        `¡Gracias por esperar! Sí tenemos espacio hoy a las ${aLaHora}.\n\n` +
+        `La cita se confirma con tu pago por adelantado de ${cuanto}. Puedes realizarlo aquí:\n${liga.url}\n\n` +
         `En cuanto se registre te confirmo. Te esperamos en Calz. Defensores de BC 40, Buena Vista.`;
 
       const mandado = await enviar((await destinoWa(a.telefono)) || a.telefono, texto);

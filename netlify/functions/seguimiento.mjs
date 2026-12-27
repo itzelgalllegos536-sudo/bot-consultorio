@@ -21,9 +21,13 @@
    ═══════════════════════════════════════════════════════════════════ */
 
 import * as agenda from "./lib/agenda.mjs";
-import { listarChats, guardarChat } from "./lib/comun.mjs";
+import { listarChats, guardarChat, leerChat, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
+import { destinoWa } from "./lib/telefono.mjs";
+import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { avisaALaDoctora, correoDe } from "./lib/avisos-cita.mjs";
 import { mandaCorreo } from "./lib/correos.mjs";
+import { estadoDeClip } from "./lib/clip.mjs";
+import { marcaPagada } from "./lib/pagos.mjs";
 
 export const config = { schedule: "*/15 * * * *" };
 
@@ -79,7 +83,7 @@ async function sinPagar() {
       try {
         await mandaCorreo({
           para,
-          asunto: `Tu cita del ${agenda.fechaEnPalabras(c.fecha)} sigue apartada`,
+          asunto: `Tu cita del ${agenda.fechaEnPalabras(c.fecha)} está pendiente de pago`,
           html:
             `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Hola ${String(c.nombre || "").split(" ")[0]},</p>` +
             `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Tu horario del <b>${cuando}</b> sigue guardado, pero todavía no entra el pago de ${monto}. ` +
@@ -119,6 +123,28 @@ const primeraDelPaciente = (chat) =>
    tiene que volver a estar libre: si no, una cita que nadie pagó se
    queda ocupando las 5 de la tarde del miércoles para siempre. */
 
+/* ── EL PAGO QUE CLIP NO AVISO ───────────────────────────────────
+   Clip avisa en el momento, pero si ese aviso se pierde el paciente
+   pago y nadie le contesta. Aqui se le pregunta a Clip por cada cita
+   futura que sigue sin pagar. */
+async function pagosSinAviso() {
+  let citas = [];
+  try {
+    citas = await agenda.sbGet("citas_v2",
+      `pago_ref=not.is.null&pago_estado=eq.pendiente&estado=in.(pendiente,apartada,confirmada)&fecha=gte.${agenda.hoyISO()}&limit=40`);
+  } catch (e) { console.error("No pude leer los pagos pendientes:", e.message); return 0; }
+  let hallados = 0;
+  for (const c of citas) {
+    try {
+      const real = await estadoDeClip(c.pago_ref);
+      if (!real?.pagado) continue;
+      await marcaPagada(c, { monto: real.monto, moneda: real.moneda, ref: c.pago_ref, de: "seguimiento" });
+      hallados++;
+    } catch (e) { console.error("Pago sin aviso:", e.message); }
+  }
+  return hallados;
+}
+
 async function apartadosVencidos() {
   const corte = new Date(Date.now() - GRACIA).toISOString();
   let citas = [];
@@ -126,7 +152,8 @@ async function apartadosVencidos() {
     citas = await agenda.sbGet(
       "citas_v2",
       `apartada_hasta=not.is.null&apartada_hasta=lt.${corte}` +
-        "&pago_estado=in.(pendiente,por_enviar)&estado=neq.cancelada" +
+        /* si ella ya la confirmo a mano, no se le quita */
+        "&pago_estado=in.(pendiente,por_enviar)&estado=in.(pendiente,apartada)" +
         "&select=id,paciente_id,nombre,telefono,fecha,hora,tratamiento,pago_monto,pago_moneda"
     );
   } catch (e) {
@@ -144,6 +171,7 @@ async function apartadosVencidos() {
       .sbPatch("citas_v2", `id=eq.${c.id}`, {
         estado: "cancelada",
         cancelada_en: new Date().toISOString(),
+        cancelada_motivo: "No se registró el pago",
         pago_estado: "vencido",
         apartada_hasta: null,
       })
@@ -154,6 +182,21 @@ async function apartadosVencidos() {
       console.error("No pude soltar el apartado:", fallo.message);
       continue;
     }
+
+    /* Al paciente por WhatsApp, si la platica sigue abierta */
+    try {
+      const wa = await destinoWa(c.telefono);
+      const chat = wa && await leerChat(wa);
+      if (chat && ventanaAbierta(chat)) {
+        const aviso = `Hola, ${String(c.nombre || "").split(" ")[0]}. Tu horario del ${cuando} volvió a quedar disponible porque no se registró el pago. ` +
+          `Si aún te interesa, con gusto te compartimos los horarios disponibles.`;
+        await enviarTexto(wa, aviso);
+        chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now() });
+        chat.elegido = null;
+        await guardarChat(chat);
+        await copiaEnSuBase(wa, chat.nombre || c.nombre, "saliente", aviso, c.paciente_id, "sistema");
+      }
+    } catch (e) { console.error("No pude avisarle por WhatsApp que se liberó:", e.message); }
 
     /* Al paciente, por correo, sin regaño: se le dice que su horario
        se liberó y que puede volver a agendar. */
@@ -166,7 +209,7 @@ async function apartadosVencidos() {
           html:
             `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Hola ${String(c.nombre || "").split(" ")[0]},</p>` +
             `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Como no alcanzó a entrar el pago, tu horario del <b>${cuando}</b> volvió a quedar disponible.</p>` +
-            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Si todavía lo quieres, puedes apartarlo otra vez; y si ya se ocupó, con gusto te buscamos otro que te acomode.</p>` +
+            `<p style="font-family:system-ui;font-size:15px;color:#241F1E">Si todavía lo quieres, puedes agendarlo otra vez; y si ya se ocupó, con gusto te compartimos otros horarios.</p>` +
             `<p style="font-family:system-ui;font-size:13px;color:#857B79">No se te cobró nada.</p>`,
         });
       } catch (e) {
@@ -235,6 +278,8 @@ async function sinReservar() {
 
 export default async () => {
   try {
+    /* primero lo que ya pagaron: que nadie pierda su lugar habiendo pagado */
+    const sinAviso = await pagosSinAviso();
     const [pagos, sueltos, idos] = await Promise.all([
       sinPagar(),
       apartadosVencidos(),
@@ -242,6 +287,7 @@ export default async () => {
     ]);
     return Response.json({
       hecho: true,
+      pagos_sin_aviso: sinAviso,
       sin_pagar: pagos,
       horarios_liberados: sueltos,
       sin_reservar: idos,
