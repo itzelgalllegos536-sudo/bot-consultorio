@@ -284,7 +284,25 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700, traza
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ model: MODELO, max_tokens: maxTokens, system, tools, messages }),
+      /* ── EL MISMO TEXTO, OCHO VECES ───────────────────────
+         Las instrucciones y las herramientas son identicas en cada
+         vuelta, y un solo mensaje puede dar hasta ocho: son ~6,600
+         tokens del lado de la paciente y ~7,700 del lado de la
+         doctora que se mandaban completos cada vez. Marcandolos
+         para cache, la primera vuelta los guarda y las siguientes
+         los leen a una fraccion del precio.
+
+         El corte va en las instrucciones, que van despues de las
+         herramientas: asi las dos cosas entran al cache. Lo que
+         cambia en cada vuelta -la conversacion- se queda fuera, que
+         es justo como debe ser. */
+      body: JSON.stringify({
+        model: MODELO,
+        max_tokens: maxTokens,
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+        tools,
+        messages,
+      }),
     });
     const data = await r.json();
     if (!r.ok) {

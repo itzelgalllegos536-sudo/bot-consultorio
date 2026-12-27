@@ -24,6 +24,10 @@ export function montaMundo({ semilla = {}, guion = [] } = {}) {
 
     if (u.includes("api.anthropic.com")) {
       const pedido = JSON.parse(opciones.body || "{}");
+      /* el system viaja como bloques para poder cachearlo: se
+         aplana aqui para que las pruebas lo lean como texto */
+      if (Array.isArray(pedido.system))
+        pedido.system = pedido.system.map((b) => b.text || "").join("");
       alModelo.push(pedido);
       /* El guion dice que contesta el modelo en cada vuelta: puede
          ser texto, o llamadas a herramientas. Agotado el guion,
