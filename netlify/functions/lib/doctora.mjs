@@ -924,20 +924,12 @@ async function corre(nombre, a, quien, ctx) {
     if (nombre === "reanudar") {
       const diez = agenda.diezDigitos(a.telefono || "");
       if (diez.length < 10) return "Ese teléfono se ve incompleto.";
-      /* El chat se guarda con el wa_id de México */
-      for (const posible of ["52" + diez, "521" + diez, "1" + diez, diez]) {
-        const chat = await leerChat(posible);
-        if (chat && Array.isArray(chat.mensajes) && chat.mensajes.length) {
-          chat.pausado = false;
-          chat.pausadoEn = null;
-          chat.pausadoPor = null;
-          chat.esperando = null;
-          chat.reanudadoEn = Date.now();
-          await guardarChat(chat);
-          return { hecho: true, de_quien: chat.nombre || posible };
-        }
-      }
-      return "No encuentro una conversación con ese número.";
+      const { despausa, sigueCon } = await import("./retoma.mjs");
+      const chat = await despausa(a.telefono);
+      if (!chat) return "No encuentro una conversación con ese número.";
+      const contesto = await sigueCon(chat).catch((e) => { console.error("Retomar:", e.message); return false; });
+      return { hecho: true, de_quien: chat.nombre || chat.wa_id,
+        nota: contesto ? "Ya le contesté lo que tenía pendiente." : "Ya no está en pausa; no tenía nada pendiente de contestar." };
     }
 
     if (nombre === "contestar_al_que_espera") {

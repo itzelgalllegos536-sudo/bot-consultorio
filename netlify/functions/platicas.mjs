@@ -6,6 +6,7 @@
 import { leerChat, guardarChat, listarChats, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
 import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { porQue } from "./lib/porque.mjs";
+import { despausa, sigueCon } from "./lib/retoma.mjs";
 import { esDuena, sesionDe } from "./lib/sesion.mjs";
 import * as agenda from "./lib/agenda.mjs";
 
@@ -26,7 +27,7 @@ const estadoDe = (c) => ({
   abierta: ventanaAbierta(c),
 });
 
-export default async (req) => {
+export default async (req, contexto) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   const quien = await sesionDe(req);
   if (!quien) return json({ error: "Vuelve a entrar al portal" }, 401);
@@ -75,13 +76,16 @@ export default async (req) => {
       return json({ ok: true, ...estadoDe(chat) });
     }
 
-    if (b.accion === "pausar" || b.accion === "seguir") {
-      chat.pausado = b.accion === "pausar";
-      chat.pausadoEn = chat.pausado ? Date.now() : null;
-      chat.pausadoPor = chat.pausado ? "doctora" : null;
-      if (!chat.pausado) { chat.esperando = null; chat.reanudadoEn = Date.now(); }
+    if (b.accion === "pausar") {
+      Object.assign(chat, { pausado: true, pausadoEn: Date.now(), pausadoPor: "doctora" });
       await guardarChat(chat);
       return json({ ok: true, ...estadoDe(chat) });
+    }
+    if (b.accion === "seguir") {
+      const viva = await despausa(wa);
+      const trabajo = sigueCon(viva).catch((e) => console.error("Retomar:", e.message));
+      if (contexto?.waitUntil) contexto.waitUntil(trabajo); else await trabajo;
+      return json({ ok: true, ...estadoDe(viva) });
     }
     return json({ error: "Acción no válida" }, 400);
   } catch (e) {
