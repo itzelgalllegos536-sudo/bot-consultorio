@@ -9,6 +9,7 @@
 // marcado con el motivo.
 
 import { leerChat, guardarChat, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
+import { respaldaPlaticas } from "./lib/respaldo-platicas.mjs";
 import { sb, sbPatch, mandaCorreo, correoDeCita, fechaLarga, hora12 } from "./lib/correos.mjs";
 
 // Una funcion programada NO puede llevar path propio: Netlify lo rechaza.
@@ -126,6 +127,22 @@ export default async (req) => {
     }
   } catch (e) {
     console.error("no pude leer las citas con especialista", e);
+  }
+
+  /* ── y de una vez, la historia vieja ──────────────────────
+     Pasa las platicas que ya existian del almacen a mensajes_v2.
+     Se hace UNA sola vez: la propia funcion lleva la marca y se
+     salta sola en las vueltas siguientes. Va al final para que, si
+     tarda o truena, no estorbe lo de arriba, que es lo que de
+     verdad tiene hora. */
+  try {
+    const r = await respaldaPlaticas();
+    if (!r.saltado) {
+      hecho.respaldo = r;
+      console.log("Respaldo de pláticas a mensajes_v2:", JSON.stringify(r));
+    }
+  } catch (e) {
+    console.error("no pude respaldar las pláticas:", e.message);
   }
 
   return json({ ok: true, ...hecho });
