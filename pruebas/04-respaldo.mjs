@@ -92,6 +92,24 @@ await respaldaPlaticas();
 const t3 = m3.base.tablas.get("mensajes_v2") || [];
 juzga(t3.length === 5, `sin esa columna tampoco se pierde nada (metió ${t3.length})`);
 
+/* ── el mismo texto en otro momento NO es repetido ── */
+/* montaMundo reemplaza el fetch: m4 queda mandando, sin el
+   saboteador de columnas de la prueba anterior */
+const m4 = monta2({ semilla: { mensajes_v2: [] } });
+await alm.setJSON("chat/5216645550000", { wa_id:"5216645550000", nombre:"Repetidora",
+  mensajes:[
+    {de:"paciente", texto:"Hola", ts:HACE(50)},
+    {de:"isabella", texto:"¡Hola! ¿En qué te ayudo?", ts:HACE(50)},
+    {de:"paciente", texto:"Hola", ts:HACE(20)},        // el mismo texto, otro día
+    {de:"paciente", texto:"Hola", ts:HACE(20)},        // mismo minuto: ése sí es uno
+  ]});
+await alm.delete("respaldo/mensajes_v2");
+await respaldaPlaticas({ otraVez: true });
+const rep = (m4.base.tablas.get("mensajes_v2")||[]).filter(x=>x.telefono==="5216645550000");
+juzga(rep.filter(x=>x.cuerpo==="Hola").length === 2,
+  `los "Hola" de días distintos se guardan los dos (guardó ${rep.filter(x=>x.cuerpo==="Hola").length})`);
+juzga(rep.length === 3, `y el repetido del mismo minuto cuenta como uno (${rep.length} en total)`);
+
 console.log("\n── veredicto ──");
 for (const q of bien) console.log("   ok   "+q);
 for (const q of mal)  console.log("   MAL  "+q);

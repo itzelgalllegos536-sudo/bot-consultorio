@@ -9,9 +9,12 @@ import { respaldaPlaticas } from "./lib/respaldo-platicas.mjs";
 
 export const config = { path: "/api/respaldo-platicas" };
 
-export default async () => {
+export default async (req) => {
   try {
-    const r = await respaldaPlaticas();
+    /* ?otravez=1 vuelve a barrer aunque ya se haya hecho: sirve
+       cuando una corrida anterior dejo mensajes fuera. */
+    const otraVez = new URL(req.url).searchParams.get("otravez") === "1";
+    const r = await respaldaPlaticas({ otraVez });
     return new Response(JSON.stringify(r), {
       status: 200, headers: { "content-type": "application/json" },
     });

@@ -16,12 +16,28 @@ import { sbGet, sbPost } from "./agenda.mjs";
 
 const MARCA = "respaldo/mensajes_v2";
 
+/* ── COMO SE SABE QUE UN MENSAJE YA ESTA ──────────────────────
+   Antes la huella era direccion + texto, sin la hora. Si alguien
+   escribia "Hola" dos veces, o Isabella mandaba dos veces la misma
+   linea, la segunda se tiraba por "repetida" y se perdia. La
+   primera corrida reporto 4 repetidos que casi seguro eran
+   mensajes de verdad.
+
+   Ahora entra el minuto: dos mensajes identicos en el mismo minuto
+   siguen contando como uno -eso si es un reintento-, pero el mismo
+   texto en otro momento se guarda. */
+const huella = (m) =>
+  `${m.direccion}|${String(m.cuerpo || "").trim()}|${String(m.created_at || "").slice(0, 16)}`;
+
 export async function yaSeRespaldo() {
   try { return Boolean(await store().get(MARCA)); } catch { return true; }
 }
 
-export async function respaldaPlaticas({ limite = 4000 } = {}) {
-  if (await yaSeRespaldo()) return { saltado: true };
+export async function respaldaPlaticas({ limite = 4000, otraVez = false } = {}) {
+  /* otraVez salta la marca para volver a barrer: sirve cuando una
+     corrida anterior dejo mensajes fuera. No duplica, porque la
+     huella de arriba compara contra lo que ya esta en la tabla. */
+  if (!otraVez && await yaSeRespaldo()) return { saltado: true };
 
   let chats = [];
   try { chats = await listarChats(); } catch (e) { return { error: e.message }; }
@@ -36,8 +52,8 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
     /* lo que ya esta en la tabla para ese numero, para no duplicar */
     let previos = new Set();
     try {
-      const filas = await sbGet("mensajes_v2", `telefono=eq.${encodeURIComponent(waId)}&select=direccion,cuerpo`);
-      previos = new Set((filas || []).map((f) => `${f.direccion}|${String(f.cuerpo || "").trim()}`));
+      const filas = await sbGet("mensajes_v2", `telefono=eq.${encodeURIComponent(waId)}&select=direccion,cuerpo,created_at`);
+      previos = new Set((filas || []).map(huella));
     } catch { /* sin lista previa se arriesga a duplicar, no a perder */ }
 
     for (const m of chat.mensajes) {
@@ -47,7 +63,7 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
       /* 'entrante'/'saliente' son los unicos dos valores que la
          tabla acepta; 'entrada'/'salida' los rechazaba. */
       const direccion = m.de === "paciente" ? "entrante" : "saliente";
-      const llave = `${direccion}|${cuerpo}`;
+      const llave = huella({ direccion, cuerpo, created_at: m.ts ? new Date(Number(m.ts)).toISOString() : null });
       if (previos.has(llave)) { repetidos++; continue; }
       /* SOLO las columnas que mensajes_v2 tiene de verdad. Iba
          'origen', que no existe: PostgREST rechazaba cada insert
