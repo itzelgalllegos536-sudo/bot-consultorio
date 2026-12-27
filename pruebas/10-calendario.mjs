@@ -28,7 +28,7 @@ globalThis.fetch=async(u,o={})=>{u=new URL(u);const m=(o.method||"GET").toUpperC
   if(p==="/calendars"&&m==="POST"){const id="cal"+(cals.size+1)+"@g";cals.set(id,{nombre:b.summary,G:new Map()});return R({id});}
   const [,cid,que,id]=p.match(/^\/calendars\/([^/]+)(?:\/(events|acl)(?:\/(.+))?)?$/).map(x=>x&&decodeURIComponent(x));
   const c=cals.get(cid);if(!c)return R({},404);if(!que)return R({id:cid});
-  if(que==="acl"){if(m==="POST"){acl.push(c.nombre+"|"+b.role+"|"+b.scope.value);return R({});}const n=acl.findIndex(x=>id==="user:"+x.split("|")[2]);if(n<0)return R({},404);acl.splice(n,1);return new Response(null,{status:204});}
+  if(que==="acl"){if(m==="POST"){acl.push(c.nombre+"|"+b.role+"|"+b.scope.value);return R({});}const n=acl.findIndex(x=>x.startsWith(c.nombre+"|")&&id==="user:"+x.split("|")[2]);if(n<0)return R({},404);acl.splice(n,1);return new Response(null,{status:204});}
   const G=c.G;const norm=(e)=>{for(const k of["start","end"])if(e[k]?.dateTime&&e[k].dateTime.length===19)e[k]={...e[k],dateTime:e[k].dateTime+"-08:00"};return e;};
   if(m!=="GET")escrituras++;
   if(m==="GET")return R({items:[...G.values()]});
@@ -56,13 +56,18 @@ juzga(ev("Karina",2).summary==="Beto · Ajuste"&&!/pago/i.test(ev("Karina",2).de
 juzga(!ev("Karina",1)&&!ev("Itzel",2)&&!ev("Karina",9,"b"),"Karina no ve pacientes ni bloqueos de Itzel");
 juzga(ev("Itzel",9,"b").start.date===f(4)&&ev("Itzel",9,"b").end.date===f(5),"el bloqueo de todo el día cae en su día");
 juzga(!acl.length,"a Karina no se le comparte nada hasta que ella lo diga");
+juzga(ev("Itzel",1).visibility==="private"&&ev("Itzel",9,"b").visibility==="private","sin compartir, lo de Itzel va privado");
 juzga((await pide(ahora,"calendario-ahora","tok-karina",{accion:"karina",correo:"x@gmail.com"})).status===403&&!acl.length,"y sólo la dueña lo puede compartir");
 juzga((await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"no es correo"})).status===400&&!acl.length,"un correo mal escrito no pasa");
 await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"uno@gmail.com"});
-juzga(acl.join()==="Consultorio Karina|reader|uno@gmail.com","se comparte sólo el de Karina y sólo para ver");
+juzga(acl.join()==="Consultorio Karina|reader|uno@gmail.com,Consultorio Itzel|reader|uno@gmail.com","se le comparten los dos y sólo para ver");
+juzga(ev("Karina",2).visibility==="default"&&ev("Itzel",1).visibility==="default"&&ev("Itzel",1).summary==="Ana · Limpieza","Karina lee el nombre en sus citas y en las de Itzel, no 'ocupado'");
+juzga(!/pago|Tel/i.test(ev("Itzel",1).description),"pero de los de Itzel no ve teléfono ni pagos");
+juzga(ev("Itzel",9,"b").visibility==="private"&&ev("Karina",7,"b").visibility==="default","los bloqueos de Itzel le salen como ocupado, sin el motivo");
+escrituras=0; await C.sincroniza(); juzga(escrituras===0,"y ya compartido tampoco reescribe de más");
 await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"dos@gmail.com"});
-juzga(acl.join()==="Consultorio Karina|reader|dos@gmail.com","si cambia el correo, el de antes deja de verlo");
-await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:""}); juzga(!acl.length,"y se puede dejar de compartir");
+juzga(acl.join()==="Consultorio Karina|reader|dos@gmail.com,Consultorio Itzel|reader|dos@gmail.com","si cambia el correo, el de antes deja de verlo");
+await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:""}); juzga(!acl.length&&ev("Itzel",1).visibility==="private"&&/Falta su pago/.test(ev("Itzel",1).description),"se puede dejar de compartir, y lo de Itzel vuelve a ir completo y privado");
 escrituras=0; await C.sincroniza(); juzga(escrituras===0,"si no cambió nada, no toca nada");
 base.citas_v2[0].hora="12:00"; base.citas_v2[1].estado="cancelada"; await C.sincroniza();
 juzga(ev("Itzel",1).start.dateTime.includes("T12:00")&&ev("Karina",2).status==="cancelled","mover y cancelar en el portal se refleja");
