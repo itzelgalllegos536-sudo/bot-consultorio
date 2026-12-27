@@ -9,8 +9,12 @@ const SEMILLA = {
   agenda_reglas_v2: [{ id:1, hora_ini:"09:00", hora_fin:"18:30", sabado_hora_ini:"08:00",
     sabado_hora_fin:"16:00", sabado_ultima_cita:"14:00", duracion_default_min:120,
     aprobar_antes:true, pago_conocidos:false }],
-  agenda_tipos_v2: [{ clave:"limpieza", nombre:"Limpieza", activo:true, orden:1, precio:900,
-                      moneda:"MXN", anticipo:0, duracion_min:60 }],
+  /* como de verdad vienen de la tabla: el anticipo se calcula de
+     anticipo_fijo o del porcentaje, no viene dado */
+  agenda_tipos_v2: [{ id:"tipo-limpieza", nombre:"Limpieza", nombre_en:"Cleaning", activo:true,
+                      orden:1, precio_usd:null, duracion_min:60, franja:"cualquiera",
+                      requiere_aprobacion:true, pago_requerido:true, anticipo_fijo:300,
+                      anticipo_pct:null, catalogo_id:null, precio_promo:900 }],
   config_v2: [], pacientes_v2: [], citas_v2: [], mensajes_v2: [], staff_v2: [],
 };
 
@@ -21,7 +25,7 @@ const LUNES = d.toISOString().slice(0, 10);
 const m = montaMundo({ semilla: SEMILLA, guion: [
   { herramientas: [{ nombre:"apartar_cita", con: {
       nombre:"Cristian Rafael Valenzuela Medina", fecha:LUNES, hora:"16:00",
-      motivo:"Limpieza (promoción de Navidad)", duracion_min:120 } }] },
+      motivo:"Limpieza (promoción de Navidad)", tipo:"Limpieza", duracion_min:120 } }] },
   { texto:"Listo, te aparté el lunes a las 4. La doctora te la confirma por aquí 🙂" },
 ]});
 
@@ -42,6 +46,10 @@ juzga(pacientes[0]?.apellidos === "Rafael Valenzuela Medina", "y sus apellidos")
 juzga(pacientes[0]?.telefono === "5216641234567", "y su teléfono, para poder buscarla");
 juzga(cita?.paciente_id === pacientes[0]?.id, "LA CITA QUEDÓ COLGADA DE ESE EXPEDIENTE");
 juzga(cita?.duracion_min === 120, "con la duración completa, no a la mitad");
+juzga(cita?.pago_requerido === true, "pide anticipo, por ser desconocido");
+juzga(Number(cita?.pago_monto) > 0, `Y CON EL MONTO, NO EN $0 (quedó en ${cita?.pago_monto})`);
+juzga(cita?.pago_estado === "por_enviar", "marcada para mandarle la liga");
+juzga(cita?.tipo_id === "tipo-limpieza", "y con el tipo apuntado");
 juzga(m.aDoctora.some(x=>/📅/.test(x.texto)), "A LA DOCTORA LE SONÓ EL AVISO DE AGENDA");
 juzga(/Cristian/.test(m.aDoctora.map(x=>x.texto).join("")), "con quién");
 juzga(/Limpieza/.test(m.aDoctora.map(x=>x.texto).join("")), "y de qué");

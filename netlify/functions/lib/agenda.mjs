@@ -619,6 +619,20 @@ export async function apartar({
   }
   const pagaAnticipo = conocido ? Boolean(reglas.pago_conocidos) : true;
 
+  /* El monto sale del tipo de cita, de la misma lista viva que usa
+     la pagina: asi el anticipo de WhatsApp y el de la pagina son el
+     mismo numero y no hay dos verdades. */
+  let montoAnticipo = 0;
+  if (pagaAnticipo && tipoId) {
+    try {
+      const { tiposDeCita } = await import("./tipos.mjs");
+      const t = (await tiposDeCita(false)).find((x) => String(x.clave) === String(tipoId));
+      montoAnticipo = Math.round((Number(t?.anticipo) || 0) * 100) / 100;
+    } catch (e) {
+      console.error("No pude sacar el anticipo del tipo", tipoId, "-", e.message);
+    }
+  }
+
   /* ── SI AGENDAN, SE LES ABRE EXPEDIENTE ───────────────────────
      Quien escribe por primera vez no tiene expediente todavia -es
      obvio: la doctora no la conoce-. Pero en cuanto AGENDA deja de
@@ -674,6 +688,18 @@ export async function apartar({
     creada_por: origen === "whatsapp" ? "whatsapp" : "pagina",
     requiere_aprobacion: Boolean(reglas.aprobar_antes),
     pago_requerido: pagaAnticipo,
+    /* ── CUANTO ES EL ANTICIPO ────────────────────────────────
+       Se apuntaba que SI habia que pagar anticipo, pero nunca
+       cuanto: la cita quedaba con pago_monto en null. La pagina de
+       citas si lo calculaba aparte; las de WhatsApp no, y en la
+       agenda salian como "Anticipo $0".
+
+       No es un detalle cosmetico: el seguimiento le dice al
+       paciente "apartaste y no pagaste $0", y la liga de cobro
+       saldria por cero. */
+    ...(pagaAnticipo && montoAnticipo > 0
+        ? { pago_monto: montoAnticipo, pago_estado: "por_enviar" }
+        : {}),
     notas: origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas",
   };
   let cita;

@@ -94,6 +94,10 @@ const TOOLS = [
         duracion_min: { type: "number", description: "Minutos. Déjalo vacío si no lo sabes: se usan los 120 de la doctora." },
         nombre: { type: "string", description: "Nombre completo de la persona" },
         motivo: { type: "string", description: "Para qué viene, en pocas palabras" },
+        tipo: {
+          type: "string",
+          description: "De cuál de los tipos de cita de la lista es, con el nombre TAL CUAL aparece ahí (por ejemplo 'Consulta y valoración' o 'Limpieza'). Sin esto la cita queda sin precio y sin anticipo, así que ponlo siempre que puedas saberlo.",
+        },
       },
       required: ["fecha", "hora", "nombre"],
     },
@@ -199,7 +203,26 @@ async function ejecutar(nombre, args, chat, avisos) {
     }
 
     if (nombre === "apartar_cita") {
+      /* De que tipo es la cita. Sin esto queda sin precio y sin
+         anticipo: en la agenda salia "Anticipo $0" y el seguimiento
+         le decia al paciente que no habia pagado cero pesos.
+         Se busca por nombre, que es como el modelo lo ve en la
+         lista, en espanol o en ingles. */
+      let tipoId = null;
+      if (args.tipo) {
+        try {
+          const quiere = String(args.tipo).trim().toLowerCase();
+          const lista = await tiposDeCita(false);
+          const t = lista.find((x) => String(x.nombre || "").toLowerCase() === quiere)
+                 || lista.find((x) => String(x.nombre_en || "").toLowerCase() === quiere)
+                 || lista.find((x) => String(x.nombre || "").toLowerCase().includes(quiere))
+                 || lista.find((x) => quiere.includes(String(x.nombre || "").toLowerCase()));
+          if (t) tipoId = t.clave;
+        } catch (e) { console.error("No pude resolver el tipo", args.tipo, "-", e.message); }
+      }
+
       const { cita, pagaAnticipo, aprobar } = await agenda.apartar({
+        tipoId,
         origen: "whatsapp",
         fecha: args.fecha,
         hora: args.hora,
@@ -216,7 +239,9 @@ async function ejecutar(nombre, args, chat, avisos) {
       });
       avisos.push({
         tipo: "cita",
-        detalle: `Apartó cita por WhatsApp: ${args.nombre} · ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} · ${args.motivo || "motivo sin especificar"}${pagaAnticipo ? " · falta anticipo" : ""}. Falta que la apruebes.`,
+        detalle: `Apartó cita por WhatsApp: ${args.nombre} · ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} · ${args.motivo || "motivo sin especificar"}${pagaAnticipo ? (Number(cita?.pago_monto) > 0
+            ? ` · falta anticipo de $${Number(cita.pago_monto).toLocaleString("es-MX")}`
+            : " · falta anticipo") : ""}. Falta que la apruebes.`,
       });
       return JSON.stringify({
         apartada: true,
