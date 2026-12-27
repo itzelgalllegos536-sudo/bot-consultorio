@@ -510,9 +510,29 @@ async function atenderMensaje(msg, nombre) {
           : `\n\nLa dejé en pausa: Isabella ya no le contesta hasta que tú retomes.`)
       );
     }
-    if (respuesta) {
-      await enviarTexto(waId, respuesta);
-      chat.mensajes.push({ de: "isabella", texto: respuesta, ts: Date.now() });
+    /* ── AL PACIENTE NUNCA SE LE DEJA EN SILENCIO ──────────────
+       Aqui estaba la peor falla del bot. Cuando Isabella registraba
+       un aviso del tipo 'no_se', el modelo devolvia SOLO la llamada a
+       la herramienta y ningun texto, asi que `respuesta` venia vacia y
+       este bloque no mandaba nada. El paciente escribia "si, quiero
+       agendar una cita" y no recibia absolutamente nada, mientras la
+       conversacion se quedaba en pausa. Desde su lado es identico a
+       que lo ignoraran: se va con otro dentista y nadie se entera.
+
+       Callarse ante la doctora esta bien -vale mas que ella conteste
+       tarde a que Isabella invente un precio-. Callarse ante el
+       PACIENTE nunca. Asi que si no hay texto y la conversacion se va
+       a pausar, sale igual una linea que le dice que ya se esta
+       atendiendo y que la doctora le contesta. */
+    let aMandar = respuesta;
+    if (!aMandar && paraLaDoctora.length) {
+      aMandar = paraLaDoctora.some((x) => x.tipo === "urgente")
+        ? "Gracias por escribir. Ya le pasé tu mensaje a la doctora para que lo vea de inmediato; en un momento te contesta."
+        : "Gracias por escribir 🙂 Déjame confirmarlo con la doctora y te contesto en un momento.";
+    }
+    if (aMandar) {
+      await enviarTexto(waId, aMandar);
+      chat.mensajes.push({ de: "isabella", texto: aMandar, ts: Date.now() });
     }
   } catch (e) {
     console.error("Isabella falló", e);

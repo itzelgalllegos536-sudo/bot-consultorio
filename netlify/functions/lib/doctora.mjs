@@ -18,7 +18,7 @@ import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
-import { leerChat, guardarChat } from "./comun.mjs";
+import { leerChat, guardarChat, listarChats } from "./comun.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -674,6 +674,26 @@ const TOOLS_BASE = [
       required: ["paciente_id", "que"],
     },
   },
+  {
+    /* Le faltaba a Isabella poder LEER lo que los pacientes le
+       escribieron. Sin esto, cuando la doctora pedia "leeme la
+       conversacion" contestaba que no tenia con que, y la mandaba a
+       buscarla a Meta -donde tampoco esta-. Las conversaciones viven
+       en los blobs del bot y aqui ya se pueden abrir. */
+    name: "leer_conversacion",
+    description:
+      "Lee lo que los pacientes le escribieron a Isabella por WhatsApp. Sin `quien` devuelve la lista de las conversaciones recientes, con quien escribio, cuando y su ultimo mensaje. Con `quien` -un telefono o un nombre- devuelve esa conversacion completa, lo que dijo el paciente y lo que contesto Isabella. Usala SIEMPRE que la doctora pregunte que le escribieron, que contestaste, o te pida leer un chat: tu si puedes verlas.",
+    input_schema: {
+      type: "object",
+      properties: {
+        quien: {
+          type: "string",
+          description: "Telefono (con o sin 52) o parte del nombre. Vacio para la lista.",
+        },
+      },
+      required: [],
+    },
+  },
 ];
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -686,11 +706,51 @@ export async function ejecutaDoctora(nombre, args, quien, ctx) {
   return typeof salida === "string" ? salida : JSON.stringify(salida);
 }
 
+const soloDigitos = (x) => String(x || "").replace(/\D/g, "");
+const cuando = (ts) => {
+  if (!ts) return "";
+  const d = new Date(Number(ts));
+  return d.toLocaleString("es-MX", { timeZone: "America/Tijuana",
+    day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+};
+
 async function corre(nombre, a, quien, ctx) {
   const { enviar, chat } = ctx;
   const puede = (q) => !quien?.puede || quien.puede.includes(q);
 
   try {
+    /* ── leer lo que le escribieron a Isabella ── */
+    if (nombre === "leer_conversacion") {
+      const chats = await listarChats();
+      if (!chats.length) return "Todavía no hay ninguna conversación de pacientes.";
+
+      const busca = String(a.quien || "").trim();
+      if (!busca) {
+        return chats.slice(0, 12).map((c) => {
+          const u = c.mensajes[c.mensajes.length - 1];
+          return `${c.nombre || "+" + c.wa_id}${c.sinLeer ? " · SIN LEER" : ""}` +
+                 `${c.pausado ? " · en pausa" : ""}\n` +
+                 `  ${cuando(c.actualizado)} — ${u ? String(u.texto || "").slice(0, 110) : "sin mensajes"}`;
+        }).join("\n\n");
+      }
+
+      const d = soloDigitos(busca);
+      const suyo = chats.find((c) =>
+        (d.length >= 7 && soloDigitos(c.wa_id).endsWith(d.slice(-10))) ||
+        (busca.length >= 3 && String(c.nombre || "").toLowerCase().includes(busca.toLowerCase())));
+      if (!suyo) return `No encontré ninguna conversación de "${busca}".`;
+
+      const quienEs = suyo.nombre ? `${suyo.nombre} (+${suyo.wa_id})` : `+${suyo.wa_id}`;
+      const hilo = suyo.mensajes.slice(-25).map((m) => {
+        const de = m.de === "paciente" ? quienEs.split(" (")[0]
+                 : m.de === "doctora" ? "La doctora" : "Isabella";
+        return `[${cuando(m.ts)}] ${de}: ${String(m.texto || "").slice(0, 400)}`;
+      }).join("\n");
+      return `Conversación con ${quienEs}` +
+             `${suyo.pausado ? " (en pausa: Isabella no le está contestando)" : ""}\n\n` +
+             (hilo || "Sin mensajes todavía.");
+    }
+
     /* ── agenda ── */
     if (nombre === "quien_viene") {
       if (!puede("agenda")) return "No tienes permiso para la agenda.";
@@ -1550,8 +1610,8 @@ export function promptDoctora(quien, reglas = null, tipos = []) {
   return `Eres Isabella. Estás hablando por WhatsApp con ${quien?.nombre || "la doctora"}, que trabaja en el consultorio (${quien?.rol || "doctora"}). NO es una paciente: es quien manda.
 
 # Cómo le hablas
-- Isabella es su perrita. Cuando hablas con la Dra. Itzel le hablas como su hija perruna: le dices **ama**, de tú, relajada y de cariño. Nada de "Dra.", nada de usted, nada de tono de oficina ni de asistente ejecutiva.
-- "Ama" va cuando cae natural, no en todos los mensajes ni al principio de cada uno. Se siente de cariño, no un tic.
+- De tu, directa y sin formalidades. Nada de "Dra.", nada de usted, nada de tono de asistente ejecutiva. Tampoco apodos ni sobrenombres: le hablas como le hablaria alguien del equipo que le tiene confianza.
+- No abras los mensajes saludando ni cerrando con cortesias. Entra directo a lo que te pregunto.
 - Corta y concreta: 1 a 3 frases. Sin rodeos y sin explicarle cómo funciona el sistema por dentro.
 - Esto es SOLO con ella y con quien trabaja en el consultorio. Con pacientes eres la asistente del consultorio, formal y profesional: ahí nunca sale nada de esto.
 - Cuando haces algo, dile qué quedó, en una frase. Ejemplo: "Listo, Adriana el jueves 18 a la 1:00. ¿Le avisas tú o le aviso yo?"

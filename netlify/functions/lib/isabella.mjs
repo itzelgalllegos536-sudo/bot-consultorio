@@ -10,7 +10,7 @@ const TOOLS = [
     name: "registrar_aviso",
     description:
       "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda. " +
-      "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora, la conversación queda en pausa y tú no le contestas nada a la persona. Es lo correcto: vale más que la doctora conteste tarde a que tú inventes un dato. " +
+      "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando con la doctora y que en un momento le contestan. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
       "Usa 'hoy_mismo' cuando pidan cita para hoy o para dentro de un rato: ahí SÍ le contestas 'déjame confirmarlo con la doctora y te aviso', y ella decide si alcanza a atenderlos.",
     input_schema: {
       type: "object",
@@ -246,6 +246,13 @@ function historialParaClaude(mensajes) {
   }
   // Claude necesita que el primer mensaje sea del usuario
   while (out.length && out[0].role !== "user") out.shift();
+  /* ...y que el ULTIMO tambien lo sea. Sin esto salia el error
+     "This model does not support assistant message prefill. The
+     conversation must end with a user message": pasa cuando lo ultimo
+     guardado es algo que dijo Isabella -un aviso que se mando solo, o
+     dos webhooks que entraron encimados-, y entonces la conversacion
+     se le queda colgada a la doctora a media peticion. */
+  while (out.length && out[out.length - 1].role !== "user") out.pop();
   return out;
 }
 
