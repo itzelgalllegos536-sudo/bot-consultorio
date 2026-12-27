@@ -113,7 +113,7 @@ const MARCO = (titulo, cuerpo) => `
     ${cuerpo}
     <div style="margin-top:26px;padding-top:14px;border-top:1px solid #f0eceb;font-size:12px;color:#857B79;text-align:center;line-height:1.7">
       Calz. Defensores de Baja California 40, Buena Vista · Tijuana<br>
-      WhatsApp (663) 118-03-76 · Llamadas (664) 763-91-46
+      WhatsApp (663) 118-03-76
     </div>
   </div>
 </div>`;

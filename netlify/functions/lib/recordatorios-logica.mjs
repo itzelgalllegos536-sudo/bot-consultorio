@@ -54,7 +54,6 @@ const HORA = 60 * 60 * 1000;
 
 // La liga del portal sale por ahora: va a cambiar la forma de dar acceso.
 const LINKTREE = "https://linktr.ee/draitzel";
-const TEL = "(664) 763-91-46";
 
 /* Quien lleva ESA cita. La agenda es compartida: a un paciente de la
    Dra. Karina le llegaba el recordatorio a nombre de la otra. */
@@ -69,9 +68,9 @@ const draEn = (d) => String(d).replace(/^Dra\.\s*/i, "Dr. ");
 function primerAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
   const n = String(nombre || "").split(" ")[0];
   if (en) {
-    return `Hi ${n}! Just a reminder that you have an appointment with ${draEn(dra)} \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nYou can reach us on WhatsApp at ${TEL}. Could you confirm you'll be able to make it?`;
+    return `Hi ${n}! Just a reminder that you have an appointment with ${draEn(dra)} \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nIf you have any questions, just reply here. Could you confirm you'll be able to make it?`;
   }
-  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la ${dra} \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nImportante: puedes llamarnos o escribirnos por WhatsApp al ${TEL} \u{1F9B7} y consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
+  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la ${dra} \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nCualquier duda, escríbenos por aquí \u{1F9B7} También puedes consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
 }
 
 function segundoAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
