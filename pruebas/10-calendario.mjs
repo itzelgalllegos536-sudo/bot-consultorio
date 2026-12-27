@@ -83,4 +83,8 @@ juzga((await pide(ahora,"calendario-ahora",null,{accion:"sincroniza"})).status==
 const { createRequire }=await import("node:module"); const buz=createRequire(import.meta.url)(L+"gmail-buzon.js").handler;
 juzga((await buz({queryStringParameters:{accion:"lista"},headers:{}})).statusCode===401&&(await buz({queryStringParameters:{accion:"lista"},headers:{authorization:"Bearer tok-karina"}})).statusCode===401,"el buzón de correo ya no se abre sin la sesión de la dueña");
 juzga((await buz({queryStringParameters:{accion:"lista"},headers:{authorization:"Bearer tok-itzel"}})).statusCode!==401,"y a ella sí la deja pasar");
+const { default:correo }=await import(L+"gmail-auth.js"); const gc=(q="")=>correo(new Request("https://x.app/.netlify/functions/gmail-auth"+q));
+juzga((await pide(correo,"gmail-auth",null)).status===401&&(await pide(correo,"gmail-auth","tok-karina")).status===403&&(await gc()).status===400,"nadie más que ella puede conectar el correo del consultorio");
+juzga((await gc("?code=malo")).status===400&&(await gc("?code=c&state=abc.123")).status===400&&!base.config_v2.some(c=>c.key==="gmail_tokens"),"ni meter su propia cuenta de correo por la puerta de atrás");
+juzga(/accounts\.google\.com.*state=/.test((await (await pide(correo,"gmail-auth","tok-itzel")).json()).url),"y a ella sí la manda a Google");
 for(const q of bien)console.log("   ok   "+q);for(const q of mal)console.log("   MAL  "+q);console.log(`\n   ${bien.length}/${bien.length+mal.length}`);process.exit(mal.length?1:0);
