@@ -26,7 +26,7 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
   let chats = [];
   try { chats = await listarChats(); } catch (e) { return { error: e.message }; }
 
-  let metidos = 0, repetidos = 0, fallados = 0, platicas = 0;
+  let metidos = 0, repetidos = 0, fallados = 0, platicas = 0, sinFecha = 0;
 
   for (const chat of chats) {
     const waId = chat?.wa_id;
@@ -41,34 +41,47 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
     } catch { /* sin lista previa se arriesga a duplicar, no a perder */ }
 
     for (const m of chat.mensajes) {
-      if (metidos >= limite) return { parcial: true, metidos, repetidos, fallados, platicas };
+      if (metidos >= limite) return { parcial: true, metidos, repetidos, fallados, sinFecha, platicas };
       const cuerpo = String(m?.texto || "").trim();
       if (!cuerpo) continue;
       const direccion = m.de === "paciente" ? "entrada" : "salida";
       const llave = `${direccion}|${cuerpo}`;
       if (previos.has(llave)) { repetidos++; continue; }
+      const base = {
+        paciente_id: chat.paciente?.id || null,
+        telefono: waId,
+        nombre: chat.nombre || null,
+        direccion,
+        cuerpo,
+        origen: m.de === "doctora" ? "whatsapp-doctora" : "whatsapp-isabella",
+      };
       try {
+        /* la fecha de verdad del mensaje, no la de hoy: sin esto la
+           bandeja saldria con todo el historial fechado el dia del
+           respaldo. La columna se llama created_at, que es por la que
+           ordena el portal. */
         await sbPost("mensajes_v2", {
-          paciente_id: chat.paciente?.id || null,
-          telefono: waId,
-          nombre: chat.nombre || null,
-          direccion,
-          cuerpo,
-          origen: m.de === "doctora" ? "whatsapp-doctora" : "whatsapp-isabella",
-          /* la fecha de verdad del mensaje, no la de hoy: sin esto la
-             bandeja saldria con todo el historial fechado el dia que
-             se hizo el respaldo */
-          ...(m.ts ? { creado_en: new Date(Number(m.ts)).toISOString() } : {}),
+          ...base,
+          ...(m.ts ? { created_at: new Date(Number(m.ts)).toISOString() } : {}),
         });
         previos.add(llave);
         metidos++;
       } catch (e) {
-        fallados++;
-        if (fallados > 25) return { error: "demasiados fallos: " + e.message, metidos, repetidos, fallados };
+        /* si la fecha no se deja escribir, vale mas el mensaje sin su
+           fecha que perderlo */
+        try {
+          await sbPost("mensajes_v2", base);
+          previos.add(llave);
+          metidos++;
+          sinFecha++;
+        } catch (e2) {
+          fallados++;
+          if (fallados > 25) return { error: "demasiados fallos: " + e2.message, metidos, repetidos, fallados };
+        }
       }
     }
   }
 
   try { await store().set(MARCA, new Date().toISOString()); } catch { /* se repetira, no se pierde */ }
-  return { listo: true, platicas, metidos, repetidos, fallados };
+  return { listo: true, platicas, metidos, repetidos, fallados, sinFecha };
 }

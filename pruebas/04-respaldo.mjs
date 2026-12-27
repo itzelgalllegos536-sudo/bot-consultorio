@@ -38,9 +38,9 @@ juzga(!tabla().some(x => !String(x.cuerpo).trim()), "no metió el mensaje en bla
 juzga(tabla().filter(x=>x.direccion==="entrada").length === 2, "distinguió lo que entró");
 juzga(tabla().filter(x=>x.direccion==="salida").length === 3, "de lo que salió");
 juzga(tabla().some(x=>x.origen==="whatsapp-doctora"), "y lo que escribió la doctora");
-juzga(tabla().every(x=>x.creado_en), "cada uno con SU fecha, no la de hoy");
+juzga(tabla().every(x=>x.created_at), "cada uno con SU fecha, no la de hoy");
 const rubi = tabla().find(x=>x.cuerpo.includes("agendar"));
-juzga(new Date(rubi.creado_en) < new Date(Date.now()-60*3600e3), "la fecha vieja se respetó");
+juzga(new Date(rubi.created_at) < new Date(Date.now()-60*3600e3), "la fecha vieja se respetó");
 juzga(tabla().find(x=>x.telefono==="5216641234567")?.paciente_id === "exp-9", "y se colgó del expediente cuando lo había");
 
 /* la segunda vuelta no debe hacer nada */
@@ -55,9 +55,27 @@ juzga(tabla().length === 5, "sin la marca, tampoco duplica: compara lo que ya es
 
 console.log("── lo que quedó en mensajes_v2 ──");
 for (const x of tabla())
-  console.log(`   ${x.direccion.padEnd(7)} ${String(x.nombre||"—").padEnd(12)} ${new Date(x.creado_en).toLocaleString("es-MX",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})}  "${x.cuerpo.slice(0,42)}"`);
+  console.log(`   ${x.direccion.padEnd(7)} ${String(x.nombre||"—").padEnd(12)} ${new Date(x.created_at).toLocaleString("es-MX",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"})}  "${x.cuerpo.slice(0,42)}"`);
+/* ── y si la columna de fecha no existiera, el mensaje no se pierde ── */
+const { montaMundo: monta2 } = await import("./mundo.mjs");
+const m2 = monta2({ semilla: { mensajes_v2: [] } });
+const antes = globalThis.fetch;
+globalThis.fetch = async (url, op = {}) => {
+  if (String(url).includes("mensajes_v2") && (op.method||"GET").toUpperCase() === "POST"
+      && String(op.body||"").includes("created_at"))
+    return new Response(JSON.stringify({message:'column "created_at" of relation "mensajes_v2" does not exist'}), {status:400});
+  return antes(url, op);
+};
+await alm.delete("respaldo/mensajes_v2");
+const r3 = await respaldaPlaticas();
+const t2 = m2.base.tablas.get("mensajes_v2") || [];
+juzga(t2.length === 5, `sin esa columna, igual metió los 5 (metió ${t2.length})`);
+juzga(r3.sinFecha === 5, "y marcó cuántos quedaron sin fecha");
+juzga(r3.fallados === 0, "sin dar nada por perdido");
+
 console.log("\n── veredicto ──");
 for (const q of bien) console.log("   ok   "+q);
 for (const q of mal)  console.log("   MAL  "+q);
 console.log(`\n   ${bien.length}/${bien.length+mal.length}`);
 process.exit(mal.length?1:0);
+
