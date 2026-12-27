@@ -1,0 +1,21 @@
+# varios: Karina no ve dinero, caja no le abre, orto con otro paciente, teclado, menu
+from banco import *
+bien=mal=0
+def ok(c,q,d=''):
+    global bien,mal
+    bien+=bool(c); mal+=not c; print('   ok  ' if c else '   MAL ',q,'' if c else d)
+sem=semilla(); sem['ortodoncia_v2']=[dict(id='o1',paciente_id='p1',lo_hace='karina',estado='activo',ajuste_valor=900,meses=24,mes_inicio=f(-60),colocacion=5000,created_at=f(-60))]; sem['colegas_v2']=[dict(id='k',nombre='Karina',slug='karina',activo=True)]
+b=Banco(sem); J=b.js
+J("()=>abrePaciente('p1','orto')"); b.esp(500); J("()=>ir('ortodoncia')"); b.esp(500); J("()=>ortoNuevo()"); b.esp(400)
+ok(J("!!$('or-p')") and J("$('or-c').value")!='5000','abrir un caso ya no trae los datos de la paciente anterior',J("$('caja').innerText")[:200]); J("()=>{$('or-p').value='p2';$('or-c').value=7000;$('or-q').value='karina'}"); J("()=>guardaOrto(null)"); b.esp(600)
+o=b.db('ortodoncia_v2'); ok(len(o)==2 and o[1]['paciente_id']=='p2' and o[0]['colocacion']==5000,'y se guarda en la paciente que escogiste',o)
+J("()=>{DB.citas_v2=[{id:'cc1',paciente_id:'p1',nombre:'Rosa Local',telefono:'664',fecha:'%s',hora:'10:00',estado:'confirmada',doctora:'itzel',duracion_min:60},{id:'cc2',paciente_id:'p2',nombre:'John',telefono:'664',fecha:'%s',hora:'10:30',estado:'confirmada',doctora:'itzel',duracion_min:60}];ir('agenda')}"%(f(2),f(3))); b.esp(500)
+J("()=>moverCita('cc1')"); b.esp(300); J("()=>{$('mv-h').value='13:00'}"); J("()=>guardaMovida('cc1')"); b.esp(600); ok('¿Le aviso a Rosa?' in J("$('caja').innerText"),'al mover una cita pregunta si le avisa, no lo manda solo',J("$('caja').innerText")); ok(not [x for x in J("LOG") if x.get('fuera') and 'avisar' in x['u']],'y no mandó nada todavía')
+J("()=>[...document.querySelectorAll('#caja .btn.p')][0].click()"); b.esp(500); ok([x for x in J("LOG") if x.get('fuera') and 'avisar' in x['u']],'al decir que sí, lo manda')
+n=len(b.dial); J("async()=>{S.arrastra='cc1';await sueltaEnDia({preventDefault(){},dataTransfer:{getData:()=>'cc1'}},'%s')}"%f(3)); 
+J("()=>{cerrarModal();DB.citas_v2[0].hora='10:00'}"); J("async()=>{await sueltaEnDia({preventDefault(){},dataTransfer:{getData:()=>'cc1'}},'%s')}"%f(3)); b.esp(400); ok(len(b.dial)>n,'en la vista de mes también avisa si se encima con otra',b.dial)
+J("()=>{cerrarModal();ir('cobrar')}"); b.esp(500); b.pg.fill('#cj-b','rosa'); b.esp(200); b.pg.click('#cj-res .reng'); b.esp(700); ok(J("document.querySelector('#hoja h1').innerText")=='Rosa Local','buscar y tocar abre su cuenta'); b.pg.click('text=Abono a cuenta'); b.esp(200); b.pg.keyboard.type('1500'); b.esp(150); b.pg.click('.cj-mets button:has-text("Efectivo")'); b.esp(150); b.pg.evaluate('document.activeElement.blur()'); b.pg.keyboard.type('2000'); b.esp(150); ok('Cambio $500' in J("document.querySelector('.cj-pant').innerText"),'con el teclado: abona $1,500, te da $2,000, cambio $500',J("document.querySelector('.cj-pant').innerText")); b.pg.keyboard.press('Enter'); b.esp(900); ok(b.db('pagos_v2')[-1]['monto']==1500 and b.db('pagos_v2')[-1]['plan_id'],'Enter lo cobra',b.db('pagos_v2'))
+J("()=>ir('cobrar')"); b.esp(500); ok(J("document.querySelector('#hoja h1').innerText")=='Cobrar','el menú siempre abre la caja limpia'); ok(not b.err and not b.choques()['choca'],'sin errores',[b.err,b.choques()]); b.fin()
+sem['perfiles_v2']=[dict(id='u-itzel',rol='ortodoncista',nombre='Dra. Karina Castro',colega='karina')]; sem['citas_v2']=[dict(id='cc1',paciente_id='p1',nombre='Rosa',fecha=f(0),hora='10:00',estado='confirmada',doctora='karina',llego_en=f(0)),dict(id='cc2',paciente_id='p2',nombre='John',fecha=f(0),hora='12:00',estado='confirmada',doctora='itzel',tratamiento='Corona')]
+b=Banco(sem); J=b.js; ok('Cobrar' not in J("document.getElementById('menu').innerText"),'Karina no tiene la sección Cobrar',J("document.getElementById('menu').innerText")); J("()=>ir('cobrar')"); b.esp(500); ok(J("S.pantalla")!='cobrar','ni entrando directo',J("S.pantalla")); J("()=>ir('hoy')"); b.esp(600); t=J("document.getElementById('hoja').innerText"); ok('Cerrar' in t and 'Hoy entró' not in t,'ella cierra su cita como siempre'); J("()=>cerrarCita('cc1','p1')"); b.esp(600); ok(b.db('citas_v2')[0]['estado']=='completada' and not b.err,'y se cierra',b.err); b.fin()
+print(f'   {bien}/{bien+mal}')

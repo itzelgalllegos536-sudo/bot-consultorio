@@ -92,4 +92,12 @@ const { default:correo }=await import(L+"gmail-auth.js"); const gc=(q="")=>corre
 juzga((await pide(correo,"gmail-auth",null)).status===401&&(await pide(correo,"gmail-auth","tok-karina")).status===403&&(await gc()).status===400,"nadie más que ella puede conectar el correo del consultorio");
 juzga((await gc("?code=malo")).status===400&&(await gc("?code=c&state=abc.123")).status===400&&!base.config_v2.some(c=>c.key==="gmail_tokens"),"ni meter su propia cuenta de correo por la puerta de atrás");
 juzga(/accounts\.google\.com.*state=/.test((await (await pide(correo,"gmail-auth","tok-itzel")).json()).url),"y a ella sí la manda a Google");
+/* las funciones que leen o escriben la base no contestan sin sesion */
+const req=createRequire(import.meta.url); const abiertas=[];
+for(const n of "asistente bot-portal whatsapp-send send-reminder crm-correo leer-plan leer-expediente leer-estado finanzas-ia explicar-tratamiento generate-narrativa parse-carta parse-eob parse-insurance parse-patient parse-recibo traducir sheet-tramitador consentimiento-ver consentimiento-guardar".split(" ")){
+  let m;try{m=req(L+n+".js")}catch(e){if(e.code!=="MODULE_NOT_FOUND")throw e;/* paquete que solo esta en Netlify */ const {readFileSync}=await import("node:fs");if(!/esDuena\(await quienEs/.test(readFileSync(new URL(L+n+".js",import.meta.url),"utf8")))abiertas.push(n);continue;} const fn=m.handler||m.default?.handler; if(!fn){abiertas.push(n+" sin handler");continue;}
+  for(const h of [{},{authorization:"Bearer falso"},...(/consent/.test(n)?[]:[{authorization:"Bearer tok-karina"}])]){const r=await fn({httpMethod:"POST",headers:h,body:"{}",queryStringParameters:{}}).catch(e=>({statusCode:"trueno "+e.message}));if(r.statusCode!==401)abiertas.push(n+" "+r.statusCode);}
+}
+juzga(!abiertas.length,"ninguna función del portal contesta sin sesión "+abiertas.join(", "));
+{const m=req(L+"asistente.js").handler; const r=await m({httpMethod:"POST",headers:{authorization:"Bearer tok-itzel"},body:"{}",queryStringParameters:{}}).catch(()=>({}));juzga(r.statusCode!==401,"y a ella el asistente sí le contesta");}
 for(const q of bien)console.log("   ok   "+q);for(const q of mal)console.log("   MAL  "+q);console.log(`\n   ${bien.length}/${bien.length+mal.length}`);process.exit(mal.length?1:0);
