@@ -85,6 +85,7 @@ export function entorno() {
     WA_PHONE_ID: "000", WA_TOKEN: "falso",
     ANTHROPIC_API_KEY: "falsa", DOCTORA_WA: "5216647639146",
     CLIP_API_KEY: "falsa",
+    AVISOS_DESDE: "0", AVISOS_HASTA: "24",   // que la prueba no dependa de la hora
     /* las plantillas aprobadas en Meta: sin ellas no se le puede
        escribir a quien lleva mas de 24 h sin escribir, que es el
        caso normal de un recordatorio */

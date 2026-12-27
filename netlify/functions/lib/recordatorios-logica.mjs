@@ -1,9 +1,4 @@
-// La lógica de los recordatorios de citas. Esto es lo que hoy hace Confirmafy.
-//
-// Vive aquí, en lib/, y no como función propia, porque Netlify no deja que
-// una función programada tenga su propia ruta. Hay dos envoltorios:
-//   recordatorios.mjs         → corre solo cada hora
-//   recordatorios-manual.mjs  → para dispararlo tú cuando quieras probar
+// Los recordatorios de citas. Esto es lo que hoy hace Confirmafy.
 //
 // Corre solo cada hora. En cada vuelta revisa las citas de los próximos días y:
 //   · 48 h antes  → manda el primer recordatorio
@@ -31,6 +26,12 @@ import {
   leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta, json,
 } from "./comun.mjs";
 import * as agenda from "./agenda.mjs";
+import { destinoWa } from "./telefono.mjs";
+import { copiaEnSuBase } from "./espejo.mjs";
+import { avisaALaDoctora } from "./avisos-cita.mjs";
+
+/* UNA sola logica. Habia dos copias: la programada traia la suya y los
+   arreglos caian en la otra, la que solo se dispara a mano. */
 
 // Una plantilla por tipo de mensaje. Meta pide que lo que se manda sea lo
 // que se aprobó: no se vale usar la del recordatorio para avisar que se
@@ -55,29 +56,30 @@ const HORA = 60 * 60 * 1000;
 const LINKTREE = "https://linktr.ee/draitzel";
 const TEL = "(664) 763-91-46";
 
-/* De quien es la cita. Va SIN el articulo: la plantilla ya dice
-   "con la {{2}}", y en ingles "with {{2}}". */
-const FIRMA_DRA = { itzel: "Dra. Itzel Gallegos", karina: "Dra. Karina Castro" };
-const FIRMA_DRA_EN = { itzel: "Dr. Itzel Gallegos", karina: "Dr. Karina Castro" };
-const firmaDe = (cita, en) =>
-  (en ? FIRMA_DRA_EN : FIRMA_DRA)[cita?.doctora] || (en ? FIRMA_DRA_EN : FIRMA_DRA).itzel;
+/* Quien lleva ESA cita. La agenda es compartida: a un paciente de la
+   Dra. Karina le llegaba el recordatorio a nombre de la otra. */
+const DRAS = {
+  itzel : process.env.DRA_ITZEL  || "Dra. Itzel Gallegos",
+  karina: process.env.DRA_KARINA || "Dra. Karina Castro",
+};
+const draDe = (cita) => DRAS[String(cita?.doctora || "").toLowerCase()] || DRAS.itzel;
+/* En ingles se dice "Dr.", no "la Dra." */
+const draEn = (d) => String(d).replace(/^Dra\.\s*/i, "Dr. ");
 
-function primerAviso(nombre, cuando, limite, en, dra) {
+function primerAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
   const n = String(nombre || "").split(" ")[0];
-  const d = dra || "Dra. Itzel Gallegos";
   if (en) {
-    return `Hi ${n}! Just a reminder that you have an appointment with ${d} \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nYou can reach us on WhatsApp at ${TEL}. Could you confirm you'll be able to make it?`;
+    return `Hi ${n}! Just a reminder that you have an appointment with ${draEn(dra)} \u{1F60A}\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled.\n\nYou can reach us on WhatsApp at ${TEL}. Could you confirm you'll be able to make it?`;
   }
-  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la ${d} \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nImportante: puedes llamarnos o escribirnos por WhatsApp al ${TEL} \u{1F9B7} y consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
+  return `Hola ${n}, solo queríamos recordarte que tienes tu cita con la ${dra} \u{1F60A}\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada.\n\nImportante: puedes llamarnos o escribirnos por WhatsApp al ${TEL} \u{1F9B7} y consultar más información en ${LINKTREE}\n\n¿Podrías confirmar tu asistencia?`;
 }
 
-function segundoAviso(nombre, cuando, limite, en, dra) {
+function segundoAviso(nombre, cuando, limite, en, dra = DRAS.itzel) {
   const n = String(nombre || "").split(" ")[0];
-  const d = dra || "Dra. Itzel Gallegos";
   if (en) {
-    return `Hi ${n}, we still don't have your confirmation for your appointment with ${d}.\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled. Just reply and you're set.`;
+    return `Hi ${n}, we still don't have your confirmation for your appointment with ${draEn(dra)}.\n\n\u{1F4DD} Date: ${cuando}\n\nIf we don't receive your confirmation ${limite}, it will be considered cancelled. Just reply and you're set.`;
   }
-  return `Hola ${n}, todavía no tengo tu confirmación para tu cita con la ${d}.\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada. Con que me contestes por aquí queda lista.`;
+  return `Hola ${n}, todavía no tengo tu confirmación para tu cita con la ${dra}.\n\n\u{1F4DD} Fecha: ${cuando}\n\nSi no recibimos tu confirmación ${limite}, se considerará cancelada. Con que me contestes por aquí queda lista.`;
 }
 
 function avisoCancelada(nombre, cuando, en) {
@@ -91,47 +93,67 @@ function avisoCancelada(nombre, cuando, en) {
 /* ─────────── mandar, por donde se pueda ───────────
    Devuelve 'texto' | 'plantilla' | 'no_se_pudo' */
 
-async function avisar(waId, texto, cual, parametrosPlantilla, en = false) {
+async function avisar(waId, texto, cual, parametrosPlantilla, en = false, cita = null) {
   const chat = await leerChat(waId);
+  /* De cual cita salio este aviso. Sin esto, cuando el paciente le pica a
+     "Confirmo" o a "Reagendar" nadie sabe a que cita le dijo que si, y con
+     varias citas apartadas se pone a adivinar. El mensaje ya traia la fecha
+     y la hora: lo unico que faltaba era anotarlo de este lado. */
+  if (cita?.id) {
+    chat.citaDelAviso = { id: cita.id, fecha: cita.fecha, hora: cita.hora, ts: Date.now() };
+  }
   if (ventanaAbierta(chat)) {
     await enviarTexto(waId, texto);
     chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+    await copiaEnSuBase(waId, chat.nombre || cita?.nombre, "saliente", texto, cita?.paciente_id, "sistema");
     await guardarChat(chat);
     return "texto";
   }
   const plantilla = PLANTILLAS[cual];
   if (plantilla) {
-    await enviarPlantilla(waId, plantilla, parametrosPlantilla, en ? PLANTILLA_IDIOMA_EN : PLANTILLA_IDIOMA);
+    /* El quinto dato es el encabezado: la plantilla de cita agendada
+       lleva variable en el titulo. enviarPlantilla prueba con y sin el,
+       asi que mandarlo no estorba a las que no lo llevan. */
+    await enviarPlantilla(waId, plantilla, parametrosPlantilla,
+      en ? PLANTILLA_IDIOMA_EN : PLANTILLA_IDIOMA, cita ? draDe(cita) : null);
     chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+    await copiaEnSuBase(waId, chat.nombre || cita?.nombre, "saliente", texto, cita?.paciente_id, "sistema");
     await guardarChat(chat);
     return "plantilla";
   }
   return "no_se_pudo";
 }
 
-/** Deja el pendiente en la bandeja de la doctora Y SE LO DICE.
- *
- *  Antes esto solo lo apuntaba en un rincon del almacen que ella no
- *  ve. Un recordatorio que no salia se quedaba ahi callado: la
- *  paciente sin aviso, la doctora sin enterarse. Dijo que cualquier
- *  error lo quiere en el momento, y tiene razon: un sistema que
- *  falla en silencio se ve igual que uno que funciona. */
-async function paraLaDoctora(waId, nombre, detalle) {
+/** Deja el pendiente en la bandeja de la doctora Y SE LO DICE en el
+ *  momento, por WhatsApp o por correo. "clave" es para no repetirle lo
+ *  mismo cada hora: un problema de una cita se avisa una sola vez. */
+async function paraLaDoctora(waId, nombre, detalle, clave) {
   const chat = await leerChat(waId);
+  chat.avisos = chat.avisos || [];
+  if (clave && chat.avisos.some((a) => a.clave === clave)) return;
   if (!chat.nombre && nombre) chat.nombre = nombre;
-  chat.avisos.push({ tipo: "cita", detalle, ts: Date.now(), resuelto: false });
+  chat.avisos.push({ tipo: "cita", detalle, clave, ts: Date.now(), resuelto: false });
   await guardarChat(chat);
+  await avisaALaDoctora(`\u26A0\uFE0F Recordatorios\n\n${detalle}`);
+}
 
-  const aLaDoctora = process.env.WA_AVISOS || process.env.DOCTORA_WA;
-  if (!aLaDoctora) return;
-  try {
-    await enviarTexto(aLaDoctora, `⚠️ Recordatorios\n\n${detalle}`);
-  } catch (e) {
-    console.error("No pude avisarle a la doctora:", e.message);
-  }
+/* Mandar sin tronar: si Meta rechaza el mensaje, se regresa el motivo.
+   Antes el rechazo caia en un registro que nadie lee. */
+async function intenta(...datos) {
+  try { return { via: await avisar(...datos), porque: "falta la plantilla en Netlify" }; }
+  catch (e) { return { via: "no_se_pudo", porque: `Meta dijo: ${String(e.message || e).slice(0, 160)}` }; }
 }
 
 /* ─────────── la vuelta de cada hora ─────────── */
+
+/* A nadie se le escribe de noche. Lo que toque de noche sale en la
+   mañana. Va en hora de Tijuana: el servidor vive en otra. */
+function esHoraDeEscribir() {
+  const h = Number(new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Tijuana", hour: "2-digit", hourCycle: "h23",
+  }).format(new Date()));
+  return h >= Number(process.env.AVISOS_DESDE ?? 8) && h < Number(process.env.AVISOS_HASTA ?? 21);
+}
 
 export async function correr(req) {
   // si se dispara a mano, se pide la clave
@@ -155,13 +177,15 @@ export async function correr(req) {
     // el idioma de cada paciente, para mandarle la plantilla que le toca
     const idiomas = await agenda.idiomasPorTelefono();
     const ahora = Date.now();
+    const deDia = esHoraDeEscribir();
     const h1 = Number(reglas.recordatorio_1_horas || 48);
     const h2 = Number(reglas.recordatorio_2_horas || 24);
 
     for (const cita of citas) {
       const waId = agenda.diezDigitos(cita.telefono);
       if (waId.length < 10) continue;            // sin teléfono utilizable
-      const destino = "52" + waId;               // México
+      const destino = await destinoWa(cita.telefono);
+      if (!destino) continue;
       const cuandoEmpieza = agenda.instanteDe(cita.fecha, cita.hora).getTime();
       const faltan = (cuandoEmpieza - ahora) / HORA;
       if (faltan <= 0) continue;                 // ya pasó
@@ -175,30 +199,20 @@ export async function correr(req) {
 
       try {
         /* 1 · el primero, 48 h antes.
-              Se manda solo entre las 48 y las 44 horas para que el texto
-              "en 2 días" sea cierto. Como esto corre cada hora, hay cuatro
-              oportunidades de agarrarlo. Si la cita se creó con menos de
-              44 h de anticipación, se salta este y va directo al segundo. */
-        /* ── LA VENTANA ERA DE CUATRO HORAS ───────────────────
-           Antes el primer recordatorio solo salia si faltaban entre
-           44 y 48 horas. Si esa vuelta no corria, o si la cita se
-           aparto ya adentro de esa franja, el recordatorio no salia
-           NUNCA: a las 43 horas ya estaba fuera y nadie lo retomaba.
-           Por eso la doctora no recibio ni una confirmacion en sus
-           citas de prueba.
-
-           Ahora el primero cubre de 24 a 48 horas: si una vuelta se
-           pierde, la siguiente lo recoge. Abajo de 24 toma el
-           segundo, asi que no se enciman. */
-        if (!cita.recordatorio_48_en && faltan <= h1 && faltan > h2) {
+              La plantilla dice "en 2 dias", asi que solo sale mientras
+              eso sea cierto en el calendario. Antes la ventana era de
+              cuatro horas y una cita apartada ya adentro se quedaba
+              sin aviso. Si la cita es mañana, le toca el segundo. */
+        if (deDia && !cita.recordatorio_48_en && faltan <= h1 && faltan > h2 &&
+            cita.fecha >= agenda.sumaDias(agenda.hoyISO(), 2)) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
-          const dra = firmaDe(cita, en);
-          const via = await avisar(destino, primerAviso(cita.nombre, cuando, limite, en, dra), "primero",
-            [String(cita.nombre || "").split(" ")[0], dra, cuando], en);
+          const { via, porque } = await intenta(destino, primerAviso(cita.nombre, cuando, limite, en, draDe(cita)), "primero",
+            [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
-              `No pude mandar el recordatorio de ${cita.nombre} (${cuando}): hace más de 24 h que no escribe y falta la plantilla aprobada en Meta. Escríbele tú.`);
+              `No le llegó el recordatorio a ${cita.nombre} (${cuando}). ${porque}. Lo sigo intentando cada hora; si urge, escríbele tú.`,
+              `${cita.id}:primero`);
           } else {
             hecho.primer++;
             await agenda.marcarRecordatorio(cita.id, 1);
@@ -209,15 +223,15 @@ export async function correr(req) {
         /* 2 · el segundo, 24 h antes, solo a quien no ha confirmado.
               Si el límite ya pasó no se manda: sería pedirle que confirme
               algo que en un segundo se va a cancelar. */
-        if (cita.estado === "pendiente" && !cita.recordatorio_24_en && faltan <= h2 && !yaVencio) {
+        if (deDia && cita.estado === "pendiente" && !cita.recordatorio_24_en && faltan <= h2 && !yaVencio) {
           const limite = agenda.limiteEnPalabras(cita, reglas);
-          const dra = firmaDe(cita, en);
-          const via = await avisar(destino, segundoAviso(cita.nombre, cuando, limite, en, dra), "segundo",
-            [String(cita.nombre || "").split(" ")[0], dra, cuando], en);
+          const { via, porque } = await intenta(destino, segundoAviso(cita.nombre, cuando, limite, en, draDe(cita)), "segundo",
+            [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en, cita);
           if (via === "no_se_pudo") {
             hecho.sinPlantilla++;
             await paraLaDoctora(destino, cita.nombre,
-              `${cita.nombre} no ha confirmado su cita del ${cuando} y no pude escribirle (sin plantilla aprobada). Revísalo.`);
+              `${cita.nombre} no ha confirmado su cita del ${cuando} y no le llegó el segundo recordatorio. ${porque}.`,
+              `${cita.id}:segundo`);
           } else {
             hecho.segundo++;
             await agenda.marcarRecordatorio(cita.id, 2);
@@ -234,20 +248,23 @@ export async function correr(req) {
             await agenda.cancelar(cita.id, "no confirmó antes del límite");
             hecho.canceladas++;
             await avisar(destino, avisoCancelada(cita.nombre, cuando, en), "liberada",
-              [String(cita.nombre || "").split(" ")[0], cuando], en).catch(() => {});
-            /* la de "tu cita quedó liberada" no cambió: sigue con dos */
+              [String(cita.nombre || "").split(" ")[0], draDe(cita), cuando], en).catch(() => {});
             await paraLaDoctora(destino, cita.nombre,
               `Se canceló sola la cita de ${cita.nombre} del ${cuando}: no confirmó antes del límite. Ese horario ya está libre.`);
           } else if (!cita.aviso_sin_confirmar_en) {
             hecho.sinConfirmar++;
             await paraLaDoctora(destino, cita.nombre,
-              `${cita.nombre} no confirmó su cita del ${cuando} y ya se pasó el límite. Tú decides: la dejas o la cancelas desde la agenda.`);
+              `${cita.nombre} no confirmó su cita del ${cuando} y ya se pasó el límite. Tú decides: la dejas o la cancelas desde la agenda.`,
+              `${cita.id}:limite`);
             await agenda.marcarAvisoSinConfirmar(cita.id).catch(() => {});
           }
         }
       } catch (e) {
         hecho.errores++;
         console.error("Cita", cita.id, "falló:", e.message);
+        await paraLaDoctora(destino, cita.nombre,
+          `Algo falló con el recordatorio de ${cita.nombre} (${cuando}): ${String(e.message).slice(0, 160)}`,
+          `${cita.id}:error`).catch(() => {});
       }
     }
   } catch (e) {

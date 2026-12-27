@@ -27,6 +27,8 @@ import {
 } from "./comun.mjs";
 import { mandaCorreo, correoParaPaciente } from "./correos.mjs";
 import { politicaDeCitas } from "./tipos.mjs";
+import { destinoWa } from "./telefono.mjs";
+import { copiaEnSuBase } from "./espejo.mjs";
 
 const WA_AVISOS = (process.env.WA_AVISOS || "5216647639146").replace(/\D/g, "");
 const DRA = "Dra. Itzel Gallegos";
@@ -56,10 +58,6 @@ const IDIOMA = process.env.WA_TEMPLATE_IDIOMA || "es_MX";
 const IDIOMA_EN = process.env.WA_TEMPLATE_IDIOMA_EN || "en_US";
 const idiomasDe = (base) => [...new Set([base, "es", "es_MX", "es_ES"])];
 
-const destinoDe = (tel) => {
-  const d = agenda.diezDigitos(tel || "");
-  return d.length >= 10 ? "52" + d : "";
-};
 
 const dinero = (n, m) =>
   (m || "MXN").toUpperCase() === "USD" ? `US$${n}` : `$${n}`;
@@ -133,7 +131,7 @@ async function anotaLaCita(destino, cita) {
 }
 
 export async function confirmaAlPaciente(cita, { pagado = false, monto = null, moneda = "MXN" } = {}) {
-  const destino = destinoDe(cita?.telefono);
+  const destino = await destinoWa(cita?.telefono);
   if (!destino) return "no_se_pudo";
   await anotaLaCita(destino, cita);
 
@@ -161,6 +159,7 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
       chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
       if (!chat.nombre && cita.nombre) chat.nombre = cita.nombre;
       await guardarChat(chat);
+      await copiaEnSuBase(destino, chat.nombre, "saliente", texto, cita.paciente_id, "sistema");
       return "texto";
     }
   } catch (e) {
@@ -191,7 +190,16 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
      WhatsApp: el correo lleva la confirmacion completa. */
   const cuales = SOLO_CONFIRMA;
   const fue = await plantillaComoSea(destino, [primerNombre, dra, cuando], en, cuales, dra);
-  if (fue) return "plantilla";
+  if (fue) {
+    /* que se vea en la bandeja y que Isabella sepa que ya se mando */
+    try {
+      const chat = await leerChat(destino);
+      chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+      await guardarChat(chat);
+    } catch (e) { console.error("No pude anotar la confirmación:", e.message); }
+    await copiaEnSuBase(destino, cita.nombre, "saliente", texto, cita.paciente_id, "sistema");
+    return "plantilla";
+  }
   return `no_se_pudo:${ultimoMotivo || "sin motivo"}`;
 }
 

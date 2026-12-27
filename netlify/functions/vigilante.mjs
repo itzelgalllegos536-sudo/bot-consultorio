@@ -95,18 +95,22 @@ async function revisaAgenda() {
    llega. Asi que se revisa al reves: si hay una cita dentro de las
    proximas 24 horas que nunca recibio su aviso, algo esta mal. */
 async function revisaRecordatorios() {
+  const { reglas } = await agenda.cargar();
   const hoy = agenda.hoyISO();
+  const limite = Number(reglas.limite_horas_antes) || 12;
   const citas = await agenda.sbGet(
     "citas_v2",
-    `fecha=gte.${hoy}&fecha=lte.${agenda.sumaDias(hoy, 1)}` +
-    `&estado=in.(pendiente,confirmada)&select=nombre,fecha,hora,recordatorio_48_en,recordatorio_24_en`
+    `fecha=gte.${hoy}&fecha=lte.${agenda.sumaDias(hoy, 1)}&estado=eq.pendiente` +
+    `&select=nombre,telefono,fecha,hora,created_at,recordatorio_48_en,recordatorio_24_en`
   );
   const mudas = (citas || []).filter((c) => {
     if (c.recordatorio_48_en || c.recordatorio_24_en) return false;
-    const cuando = new Date(`${c.fecha}T${String(c.hora).slice(0, 5)}:00`);
+    if (agenda.diezDigitos(c.telefono).length < 10) return false;
+    const cuando = agenda.instanteDe(c.fecha, c.hora).getTime();
     const faltan = (cuando - Date.now()) / 36e5;
-    /* se le da margen: entre 2 y 24 horas antes ya debio salir */
-    return faltan > 2 && faltan <= 24;
+    /* la que se aparto de ultima hora no alcanzaba recordatorio */
+    const conCuanto = (cuando - Date.parse(c.created_at || 0)) / 36e5;
+    return faltan > 0 && faltan <= Math.max(limite, 22) && conCuanto >= 25;
   });
   if (mudas.length)
     throw new Error(

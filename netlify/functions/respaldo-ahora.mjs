@@ -19,7 +19,7 @@ export default async (req) => {
       status: 200, headers: { "content-type": "application/json" },
     });
   } catch (e) {
-    return new Response(JSON.stringify({ error: e.message }), {
+    return new Response(JSON.stringify({ error: "no se pudo" }), {
       status: 500, headers: { "content-type": "application/json" },
     });
   }

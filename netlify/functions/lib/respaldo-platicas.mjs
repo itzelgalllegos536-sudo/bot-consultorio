@@ -16,19 +16,6 @@ import { sbGet, sbPost } from "./agenda.mjs";
 
 const MARCA = "respaldo/mensajes_v2";
 
-/* ── COMO SE SABE QUE UN MENSAJE YA ESTA ──────────────────────
-   Antes la huella era direccion + texto, sin la hora. Si alguien
-   escribia "Hola" dos veces, o Isabella mandaba dos veces la misma
-   linea, la segunda se tiraba por "repetida" y se perdia. La
-   primera corrida reporto 4 repetidos que casi seguro eran
-   mensajes de verdad.
-
-   Ahora entra el minuto: dos mensajes identicos en el mismo minuto
-   siguen contando como uno -eso si es un reintento-, pero el mismo
-   texto en otro momento se guarda. */
-const huella = (m) =>
-  `${m.direccion}|${String(m.cuerpo || "").trim()}|${String(m.created_at || "").slice(0, 16)}`;
-
 export async function yaSeRespaldo() {
   try { return Boolean(await store().get(MARCA)); } catch { return true; }
 }
@@ -50,11 +37,26 @@ export async function respaldaPlaticas({ limite = 4000, otraVez = false } = {}) 
     platicas++;
 
     /* lo que ya esta en la tabla para ese numero, para no duplicar */
-    let previos = new Set();
+    /* El que se copio en vivo trae la hora de la base y el del almacen
+       la suya: pueden caer en minutos distintos. Se empatan si dicen lo
+       mismo con menos de diez minutos de diferencia, y cada fila de la
+       tabla empata con UN solo mensaje: asi un "Hola" repetido no se
+       pierde y uno ya copiado no se duplica. */
+    const vistos = new Set();
+    let filas = [];
     try {
-      const filas = await sbGet("mensajes_v2", `telefono=eq.${encodeURIComponent(waId)}&select=direccion,cuerpo,created_at`);
-      previos = new Set((filas || []).map(huella));
-    } catch { /* sin lista previa se arriesga a duplicar, no a perder */ }
+      filas = (await sbGet("mensajes_v2", `telefono=eq.${encodeURIComponent(waId)}&select=direccion,cuerpo,created_at&limit=5000`)) || [];
+    } catch (e) {
+      return { error: "no pude leer lo que ya está, y sin eso duplicaría", metidos, repetidos, fallados };
+    }
+    const yaEsta = (direccion, cuerpo, ts) => {
+      const i = filas.findIndex((f) =>
+        f.direccion === direccion && String(f.cuerpo || "").trim() === cuerpo &&
+        (!ts || Math.abs(Date.parse(f.created_at) - Number(ts)) < 10 * 60000));
+      if (i < 0) return false;
+      filas.splice(i, 1);
+      return true;
+    };
 
     for (const m of chat.mensajes) {
       if (metidos >= limite) return { parcial: true, metidos, repetidos, fallados, sinFecha, platicas };
@@ -63,8 +65,11 @@ export async function respaldaPlaticas({ limite = 4000, otraVez = false } = {}) 
       /* 'entrante'/'saliente' son los unicos dos valores que la
          tabla acepta; 'entrada'/'salida' los rechazaba. */
       const direccion = m.de === "paciente" ? "entrante" : "saliente";
-      const llave = huella({ direccion, cuerpo, created_at: m.ts ? new Date(Number(m.ts)).toISOString() : null });
-      if (previos.has(llave)) { repetidos++; continue; }
+      /* lo mismo en el mismo minuto es un reintento, no otro mensaje */
+      const llave = `${direccion}|${cuerpo}|${Math.floor(Number(m.ts || 0) / 60000)}`;
+      if (vistos.has(llave)) { repetidos++; continue; }
+      vistos.add(llave);
+      if (yaEsta(direccion, cuerpo, m.ts)) { repetidos++; continue; }
       /* SOLO las columnas que mensajes_v2 tiene de verdad. Iba
          'origen', que no existe: PostgREST rechazaba cada insert
          ("Could not find the 'origen' column") y no se copiaba nada.
@@ -90,14 +95,12 @@ export async function respaldaPlaticas({ limite = 4000, otraVez = false } = {}) 
           ...base,
           ...(m.ts ? { created_at: new Date(Number(m.ts)).toISOString() } : {}),
         });
-        previos.add(llave);
         metidos++;
       } catch (e) {
         /* si la fecha no se deja escribir, vale mas el mensaje sin su
            fecha que perderlo */
         try {
           await sbPost("mensajes_v2", base);
-          previos.add(llave);
           metidos++;
           sinFecha++;
         } catch (eB) {
@@ -106,12 +109,11 @@ export async function respaldaPlaticas({ limite = 4000, otraVez = false } = {}) 
         try {
           const { nombre, paciente_id, autor, ...pelon } = base;
           await sbPost("mensajes_v2", pelon);
-          previos.add(llave);
           metidos++;
           sinFecha++;
         } catch (e2) {
           fallados++;
-          if (fallados > 25) return { error: "demasiados fallos: " + e2.message, metidos, repetidos, fallados };
+          if (fallados > 25) return { error: "demasiados fallos", metidos, repetidos, fallados };
         } }
       }
     }

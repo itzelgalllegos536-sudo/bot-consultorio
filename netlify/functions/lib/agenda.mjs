@@ -336,7 +336,7 @@ export async function citasDe(waId, paciente = null) {
   const hoy = hoyISO();
   const filas = await sbGet(
     "citas_v2",
-    `fecha=gte.${hoy}&estado=in.(pendiente,confirmada,apartada)&order=fecha.asc,hora.asc&limit=50`
+    `fecha=gte.${hoy}&estado=in.(pendiente,confirmada,apartada)&order=fecha.asc,hora.asc&limit=1000`
   );
   return filas.filter(
     (c) => diezDigitos(c.telefono) === diez || (paciente && c.paciente_id === paciente.id)
@@ -740,7 +740,8 @@ export async function apartar({
      la API solo si no hay, porque esa trae la cita adentro y cuando
      Clip avise del pago se sabe de quien fue. */
   const unaCita = Array.isArray(cita) ? cita[0] : cita;
-  if (pagaAnticipo && montoAnticipo > 0 && unaCita?.id) {
+  /* La pagina (agendar.mjs) hace su propia liga: sin esto salian dos. */
+  if (origen === "whatsapp" && pagaAnticipo && montoAnticipo > 0 && unaCita?.id) {
     ligaPago = tipo?.liga || null;
     if (!ligaPago) {
       try {

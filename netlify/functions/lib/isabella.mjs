@@ -3,6 +3,7 @@ import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 import { listarChats } from "./comun.mjs";
+import { buscaTipo, cobroPendiente, enDinero } from "./cobro.mjs";
 
 const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 
@@ -12,8 +13,8 @@ const TOOLS = [
     description:
       "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda. " +
       "Cuando registres algo que necesita respuesta de la doctora, en 'pregunta' va LA PREGUNTA que ella tiene que contestarte, redactada para que la pueda resolver de un renglón: 'Rubi quiere agendar limpieza, ¿a qué hora la meto y cuánto le cobro?'. No un reporte de lo que pasó: una pregunta. Lo que ella conteste se lo mandas tú a la paciente, así que pregunta lo que de verdad te hace falta para poder contestarle. "
-      + "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando con la doctora y que en un momento le contestan. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
-      "Usa 'hoy_mismo' cuando pidan cita para hoy o para dentro de un rato: ahí SÍ le contestas 'déjame confirmarlo con la doctora y te aviso', y ella decide si alcanza a atenderlos.",
+      + "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando y que en un momento le contestas. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
+      "Usa 'hoy_mismo' cuando pidan cita para hoy o para dentro de un rato: ahí SÍ le contestas 'déjame confirmarlo y te aviso en un momento', y ella decide si alcanza a atenderlos.",
     input_schema: {
       type: "object",
       properties: {
@@ -64,12 +65,26 @@ const TOOLS = [
     },
   },
   {
+    name: "liga_de_pago",
+    description:
+      "Te da la liga para pagar el anticipo de una cita que ya existe. Úsala cuando la pida, cuando pregunte cómo pagar, o cuando ver_mis_citas diga que falta el anticipo y la persona te esté hablando de esa cita. Mándasela tal cual en tu mensaje.",
+    input_schema: {
+      type: "object",
+      properties: { cita_id: { type: "string", description: "El id que te dio ver_mis_citas" } },
+      required: ["cita_id"],
+    },
+  },
+  {
     name: "horarios_disponibles",
     description:
       "Trae los horarios que la doctora puede ofrecer, ya ordenados por conveniencia. Úsala cuando la persona quiera una cita o quiera moverla. Ofrécele TAL CUAL los que te devuelva, sin inventar otros ni cambiar las horas.",
     input_schema: {
       type: "object",
       properties: {
+        tipo: {
+          type: "string",
+          description: "Cuál de los tipos de cita de la lista es, con el nombre TAL CUAL. De ahí sale cuánto tiempo buscar: ponlo siempre que lo sepas.",
+        },
         duracion_min: {
           type: "number",
           description: "Cuánto va a durar, en minutos. SI EL TRATAMIENTO VIENE EN LA LISTA DE TIPOS, DÉJALO VACÍO: la duración sale de ahí sola y es la buena. Sólo lo llenas para algo que no está en la lista: una revisión de primera vez son 45, un tratamiento 120 —el tiempo incluye consentimiento, acomodar, cobrar y limpiar— y una cirugía con especialista 180. Nunca pongas menos para que algo quepa, y nunca le digas a la paciente cuánto dura: eso es cosa de la agenda.",
@@ -141,12 +156,13 @@ async function ejecutar(nombre, args, chat, avisos) {
           hora: c.hora,
           tratamiento: c.tratamiento || "por definir",
           estado: c.estado,
+          falta_anticipo: Boolean(c.pago_requerido) && c.pago_estado !== "pagado",
           confirmar_antes_de: agenda.limiteEnPalabras(c, reglas),
         })),
       });
     }
 
-    if (nombre === "confirmar_cita" || nombre === "cancelar_cita") {
+    if (nombre === "confirmar_cita" || nombre === "cancelar_cita" || nombre === "liga_de_pago") {
       const cita = await agenda.citaPorId(args.cita_id);
       if (!cita) return "No encontré esa cita.";
       const esSuya =
@@ -156,14 +172,31 @@ async function ejecutar(nombre, args, chat, avisos) {
         console.error("Intento de tocar una cita ajena", args.cita_id, chat.wa_id);
         return "Esa cita no está a nombre de este número, no la puedo mover. Ofrece registrar un aviso para que la doctora revise.";
       }
+      /* La liga del anticipo, si debe algo. Si no se pudo hacer, la
+         doctora se entera en el momento y a la paciente no se le
+         inventa nada. */
+      const laLiga = async () => {
+        const cobro = await cobroPendiente(cita);
+        if (!cobro) return null;
+        if (cobro.liga) return `Falta el anticipo de ${enDinero(cobro.monto, cobro.moneda)}. Mándale esta liga TAL CUAL en tu mensaje: ${cobro.liga}`;
+        avisos.push({
+          tipo: "cita",
+          detalle: `${cita.nombre || "La paciente"} necesita la liga de su anticipo y no la pude hacer: ` +
+            (cobro.falta === "monto" ? "la cita no dice de cuánto es." : "Clip no contestó.") + " Mándasela tú.",
+        });
+        return "Falta el anticipo, pero la liga no salió todavía. Dile que en un momento se la mandamos por aquí. No inventes una liga ni un monto.";
+      };
+      if (nombre === "liga_de_pago")
+        return (await laLiga()) || "Esa cita no debe anticipo. No le cobres nada.";
       if (nombre === "confirmar_cita") {
         await agenda.confirmar(cita.id);
+        const porPagar = await laLiga().catch((e) => { console.error("Liga:", e.message); return null; });
         avisos.push({
           tipo: "cita",
           detalle: `Confirmó su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}.`,
           sinPendiente: true,
         });
-        return `Confirmada la cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Dile que ahí la esperamos.`;
+        return `Confirmada la cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Dile que ahí la esperamos.${porPagar ? " " + porPagar : ""}`;
       }
       await agenda.cancelar(cita.id, args.motivo || "cancelada por el paciente por WhatsApp");
       avisos.push({
@@ -184,7 +217,9 @@ async function ejecutar(nombre, args, chat, avisos) {
          4 le parecía que nunca hay espacio. La página ya estaba
          arreglada; esto se había quedado atrás. */
       const dias = await agenda.porDia({
-        duracion: Number(args.duracion_min) || null,
+        duracion: Number(args.duracion_min) || Number(
+          args.tipo ? (await buscaTipo({ nombre: args.tipo }).catch(() => null))?.duracion_min : 0
+        ) || null,
         franja: args.franja || "cualquiera",
         porDia: 2,
         maxDias: 5,
@@ -211,12 +246,7 @@ async function ejecutar(nombre, args, chat, avisos) {
       let tipoId = null;
       if (args.tipo) {
         try {
-          const quiere = String(args.tipo).trim().toLowerCase();
-          const lista = await tiposDeCita(false);
-          const t = lista.find((x) => String(x.nombre || "").toLowerCase() === quiere)
-                 || lista.find((x) => String(x.nombre_en || "").toLowerCase() === quiere)
-                 || lista.find((x) => String(x.nombre || "").toLowerCase().includes(quiere))
-                 || lista.find((x) => quiere.includes(String(x.nombre || "").toLowerCase()));
+          const t = await buscaTipo({ nombre: args.tipo });
           if (t) tipoId = t.clave;
         } catch (e) { console.error("No pude resolver el tipo", args.tipo, "-", e.message); }
       }
@@ -406,7 +436,8 @@ async function quienEspera() {
     `usa contestar_al_que_espera con el número de esa paciente. Tú le redactas el mensaje como le hablas ` +
     `a las pacientes —corto y cálido, no le reenvíes las palabras de la doctora tal cual, y no le cuentes ` +
     `que se le preguntó a nadie—. Esa herramienta manda y quita la pausa de una vez. No le preguntes a la ` +
-    `doctora si lo mandas: ya te contestó, y la paciente lleva rato esperando. Eso es lo único que importa aquí.`;
+    `doctora si lo mandas: ya te contestó, y la paciente lleva rato esperando. Eso es lo único que importa aquí.` +
+    `\n\nSi su mensaje NO contesta ninguna de éstas, no las menciones: esto es para que entiendas de quién habla, no para recordárselo.`;
 }
 
 export async function responderDoctora(chat, quien, enviar) {

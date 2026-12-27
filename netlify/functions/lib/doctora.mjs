@@ -19,6 +19,8 @@ import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
 import { leerChat, guardarChat, listarChats } from "./comun.mjs";
+import { copiaEnSuBase } from "./espejo.mjs";
+import { destinoWa } from "./telefono.mjs";
 
 const { sbGet, sbPost, sbPatch, sbDelete } = agenda;
 
@@ -913,7 +915,7 @@ async function corre(nombre, a, quien, ctx) {
       const diez = agenda.diezDigitos(a.telefono || "");
       if (diez.length < 10) return "Ese teléfono se ve incompleto.";
       /* El chat se guarda con el wa_id de México */
-      for (const posible of ["52" + diez, "521" + diez, diez]) {
+      for (const posible of ["52" + diez, "521" + diez, "1" + diez, diez]) {
         const chat = await leerChat(posible);
         if (chat && Array.isArray(chat.mensajes) && chat.mensajes.length) {
           chat.pausado = false;
@@ -933,7 +935,7 @@ async function corre(nombre, a, quien, ctx) {
       if (!cuerpo) return "¿Qué le digo? Pregúntaselo.";
       if (diez.length < 10) return "Ese teléfono se ve incompleto.";
       /* el chat se guarda con el wa_id de Mexico, que varia */
-      for (const posible of ["521" + diez.slice(-10), "52" + diez.slice(-10), diez]) {
+      for (const posible of ["521" + diez.slice(-10), "52" + diez.slice(-10), "1" + diez.slice(-10), diez]) {
         const chat = await leerChat(posible);
         if (!chat || !Array.isArray(chat.mensajes) || !chat.mensajes.length) continue;
         const mandado = await enviar(posible, cuerpo);
@@ -1478,7 +1480,7 @@ async function corre(nombre, a, quien, ctx) {
         `Para dejarla apartada necesitamos el pago de ${cuanto} aquí:\n${liga.url}\n\n` +
         `En cuanto se registre te confirmo. Te esperamos en Calz. Defensores de BC 40, Buena Vista.`;
 
-      const mandado = await enviar(diez.length === 10 ? "521" + diez : a.telefono, texto);
+      const mandado = await enviar((await destinoWa(a.telefono)) || a.telefono, texto);
       if (!mandado) {
         return {
           hecho: false,
@@ -1490,11 +1492,7 @@ async function corre(nombre, a, quien, ctx) {
         };
       }
 
-      await sbPost("mensajes_v2", {
-        paciente_id: a.paciente_id || null, telefono: a.telefono,
-        nombre: a.nombre || null, direccion: "salida",
-        cuerpo: texto, origen: "whatsapp-doctora",
-      }).catch(() => {});
+      await copiaEnSuBase((await destinoWa(a.telefono)) || a.telefono, a.nombre, "saliente", texto, a.paciente_id, "manual");
 
       return {
         hecho: true, cita_id: citaId, cuando: `${fecha} ${hora}`,
@@ -1520,14 +1518,10 @@ async function corre(nombre, a, quien, ctx) {
       if (a.que === "recado" && !a.texto) return "¿Qué quiere que le diga? Pregúntaselo.";
       const cuerpo = textos[a.que];
       if (!cuerpo) return "No sé qué mandarle.";
-      const mandado = await enviar(agenda.diezDigitos(pac.telefono).length === 10
-        ? "521" + agenda.diezDigitos(pac.telefono) : pac.telefono, cuerpo);
+      const mandado = await enviar((await destinoWa(pac.telefono)) || pac.telefono, cuerpo);
       if (!mandado)
         return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada. Dile a la doctora.";
-      await sbPost("mensajes_v2", {
-        paciente_id: pac.id, telefono: pac.telefono, nombre: nombreDe(pac),
-        direccion: "salida", cuerpo, origen: "whatsapp-doctora",
-      }).catch(() => {});
+      await copiaEnSuBase((await destinoWa(pac.telefono)) || pac.telefono, nombreDe(pac), "saliente", cuerpo, pac.id, "manual");
       return { hecho: true, a: nombreDe(pac), que: a.que };
     }
 

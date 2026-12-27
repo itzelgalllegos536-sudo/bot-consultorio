@@ -13,52 +13,8 @@ import { quienEs } from "./lib/doctora.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
-/* ── LAS PLATICAS TAMBIEN EN SU BASE ──────────────────────────
-   Hasta ahora las conversaciones existian en UN solo lugar: el
-   almacen de Netlify del bot. Para verlas habia que pasar por una
-   contrasena que no se puede volver a leer, y si ese almacen se
-   pierde no hay de donde sacarlas: Meta no las guarda y un numero en
-   la API no aparece en la app de WhatsApp.
-
-   Cada mensaje, de ida y de vuelta, se copia ademas a mensajes_v2,
-   que es la tabla de ella, en su Supabase, la misma que ya lee el
-   portal. Asi las puede consultar sin depender de nadie.
-
-   Si la copia falla no pasa nada: el chat se guarda igual en el
-   almacen y la paciente recibe su respuesta. Es un espejo, no la
-   fuente. */
-async function copiaEnSuBase(waId, nombre, direccion, cuerpo, pacienteId) {
-  const texto = String(cuerpo || "").trim();
-  if (!texto) return;
-  try {
-    /* SOLO las columnas que mensajes_v2 tiene. Iba 'origen', que no
-       existe, y PostgREST rechazaba cada copia en silencio: el
-       espejo llevaba sin guardar nada. */
-    /* Los valores salen del esquema de verdad, no de lo que suene
-       bien: direccion solo acepta 'entrante' o 'saliente', y autor
-       solo 'paciente', 'isabella', 'manual' o 'sistema'. Iba
-       'entrada'/'salida' y la tabla rechazaba cada copia. */
-    const fila = {
-      paciente_id: pacienteId || null,
-      telefono: waId,
-      nombre: nombre || null,
-      direccion: direccion === "entrada" ? "entrante" : "saliente",
-      cuerpo: texto,
-      autor: direccion === "entrada" ? "paciente" : "isabella",
-    };
-    try {
-      await agenda.sbPost("mensajes_v2", fila);
-    } catch (e) {
-      /* si alguna columna no existe, se manda lo minimo. El espejo
-         llevaba fallando entero por mandar 'origen', que no esta en
-         la tabla, y no guardaba ni un mensaje. */
-      console.error("Copia completa falló, voy con lo mínimo:", e.message);
-      await agenda.sbPost("mensajes_v2", { telefono: waId, direccion, cuerpo: texto });
-    }
-  } catch (e) {
-    console.error("No pude copiar el mensaje a mensajes_v2:", e.message);
-  }
-}
+import { copiaEnSuBase } from "./lib/espejo.mjs";
+import { cobroPendiente, enDinero } from "./lib/cobro.mjs";
 import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
 export const config = { path: "/webhook" };
@@ -411,19 +367,22 @@ async function atenderMensaje(msg, nombre) {
          Si no hay anotacion -un boton viejo, o un chat que nunca recibio
          recordatorio-, se cae a la cita mas proxima que siga pendiente. */
       let cita = null;
-      const anotada = chat.citaDelAviso;
+      let anotada = chat.citaDelAviso;
+      /* A quien nunca habia escrito se le aviso a 52..., y Meta lo
+         entrega como 521...: la anotacion quedo en el otro chat. */
+      if (!anotada?.id && /^52/.test(waId)) {
+        const d = agenda.diezDigitos(waId);
+        const otro = await leerChat(waId.startsWith("521") ? "52" + d : "521" + d);
+        anotada = otro.citaDelAviso;
+      }
       if (anotada?.id) {
         const [c] = await agenda.sbGet("citas_v2", `id=eq.${anotada.id}&limit=1`);
         if (c && c.estado !== "cancelada") cita = c;
       }
       if (!cita) {
-        const diez = agenda.diezDigitos(waId);
-        const hoy = agenda.hoyISO();
-        const suyas = await agenda.sbGet(
-          "citas_v2",
-          `telefono=ilike.*${diez}*&estado=eq.pendiente&fecha=gte.${hoy}` +
-            `&order=fecha.asc,hora.asc&limit=1`
-        );
+        /* por citasDe, que compara los diez digitos: buscarlo tal cual
+           fallaba si el telefono esta guardado con espacios o guiones */
+        const suyas = (await agenda.citasDe(waId, chat.paciente)).filter((c) => c.estado === "pendiente");
         cita = suyas[0] || null;
       }
 
@@ -434,16 +393,35 @@ async function atenderMensaje(msg, nombre) {
            tiene nada que pensar aqui. */
         if (/confirm/i.test(String(texto || ""))) {
           if (cita.estado !== "confirmada") await agenda.confirmar(cita.id);
-          const gracias =
-            `Listo, tu cita del ${cuando} queda confirmada. ` +
-            `Ahi te esperamos. Si algo cambia, escribeme por aqui.`;
+          /* La plantilla no lleva la liga de Clip. Aqui ya contesto,
+             asi que la ventana esta abierta: si debe anticipo, va. */
+          let cobro = null;
+          try { cobro = await cobroPendiente(cita); }
+          catch (e) { console.error("Liga al confirmar:", e.message); cobro = { falta: "liga" }; }
+          const en = (await agenda.idiomasPorTelefono()).get(agenda.diezDigitos(waId)) === "en";
+          const cuandoEl = en
+            ? `${agenda.fechaEnPalabras(cita.fecha, true)} at ${agenda.horaEnPalabras(cita.hora)}`
+            : cuando;
+          const dePago = !cobro ? ""
+            : cobro.liga
+              ? (en
+                ? `\n\nTo secure your spot, the ${enDinero(cobro.monto, cobro.moneda)} deposit is still pending. You can pay it here:\n${cobro.liga}`
+                : `\n\nPara dejarla fija falta el anticipo de ${enDinero(cobro.monto, cobro.moneda)}. Lo puedes pagar aquí:\n${cobro.liga}`)
+              : (en ? `\n\nWe'll send you the deposit link here in a moment.`
+                    : `\n\nEn un momento te mandamos por aquí la liga del anticipo.`);
+          const gracias = (en
+            ? `Thank you! Your appointment on ${cuandoEl} is confirmed. If anything changes, just message me here.`
+            : `Listo, tu cita del ${cuandoEl} queda confirmada. Si algo cambia, escríbeme por aquí.`) + dePago;
           await enviarTexto(waId, gracias);
           chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
         await copiaEnSuBase(waId, chat.nombre, "salida", gracias, chat.paciente?.id);
           await guardarChat(chat);
           await avisaADoctora(
             `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
-              (cita.tratamiento ? `\n${cita.tratamiento}` : "")
+              (cita.tratamiento ? `\n${cita.tratamiento}` : "") +
+              (cobro?.liga ? `\n\nYa le mandé la liga del anticipo: ${enDinero(cobro.monto, cobro.moneda)}` : "") +
+              (cobro?.falta ? `\n\n\u26A0\uFE0F Debe anticipo y no le pude mandar la liga: ` +
+                (cobro.falta === "monto" ? "la cita no dice de cuánto es." : "Clip no contestó.") + " Mándasela tú." : "")
           ).catch(() => {});
           return;
         }
@@ -452,7 +430,7 @@ async function atenderMensaje(msg, nombre) {
            ponerse de acuerdo-, pero no tiene por que preguntarle cual cita:
            se la decimos, y de paso se lo decimos en sus propias palabras
            para que no se ponga a listarle todas las que tiene. */
-        if (/reagend|cambiar|mover/i.test(String(texto || ""))) {
+        if (/reagend|cambiar|mover|reschedul/i.test(String(texto || ""))) {
           texto =
             `[Le pico al boton "Reagendar" del recordatorio de su cita del ${cuando} ` +
             `(id ${cita.id}). Quiere mover ESA cita y ninguna otra: no le preguntes cual ` +
@@ -513,7 +491,7 @@ async function atenderMensaje(msg, nombre) {
       const ultima = [...(chat.mensajes || [])].reverse()
         .find((m) => m.de === "isabella" || m.de === "doctora");
       if (!ultima || Date.now() - Number(ultima.ts || 0) > ESPERA) {
-        const aviso = "Ya casi te contesta la doctora, sigue pendiente 🙂";
+        const aviso = "Ya casi te contestamos, sigue pendiente 🙂";
         await enviarTexto(waId, aviso);
         chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now(), inventado: true, pauso: ["en pausa"] });
         await copiaEnSuBase(waId, chat.nombre, "salida", aviso, chat.paciente?.id);
@@ -638,8 +616,8 @@ async function atenderMensaje(msg, nombre) {
     let aMandar = respuesta;
     if (!aMandar && paraLaDoctora.length) {
       aMandar = paraLaDoctora.some((x) => x.tipo === "urgente")
-        ? "Gracias por escribir. Ya le pasé tu mensaje a la doctora para que lo vea de inmediato; en un momento te contesta."
-        : "Gracias por escribir 🙂 Déjame confirmarlo con la doctora y te contesto en un momento.";
+        ? "Gracias por escribir. Ya estamos viendo tu mensaje; en un momento te contestamos por aquí."
+        : "Gracias por escribir 🙂 Déjame confirmarlo y te contesto en un momento.";
     }
     if (aMandar) {
       await enviarTexto(waId, aMandar);
