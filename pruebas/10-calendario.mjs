@@ -8,9 +8,9 @@ const base={config_v2:[],citas_v2:[
   {id:U(1),nombre:"Ana",fecha:f(2),hora:"10:00",duracion_min:60,tratamiento:"Limpieza",estado:"pendiente",doctora:"itzel",telefono:"664",pago_requerido:true,pago_estado:"pendiente"},
   {id:U(2),nombre:"Beto",fecha:f(2),hora:"16:00",duracion_min:90,tratamiento:"Ajuste",estado:"confirmada",doctora:"karina"},
   {id:U(3),nombre:"Cancelada",fecha:f(3),hora:"11:00",estado:"cancelada",doctora:"itzel"}],
- agenda_bloqueos_v2:[{id:U(9),fecha:f(4),todo_el_dia:true,motivo:"Fin de año",doctora:"itzel",duro:true},{id:U(8),fecha:null,hora_ini:"14:00:00",hora_fin:"15:00:00",motivo:"comida"}],
+ agenda_bloqueos_v2:[{id:U(9),fecha:f(4),todo_el_dia:true,motivo:"Fin de año",doctora:"itzel",duro:true},{id:U(7),fecha:f(7),todo_el_dia:true,motivo:"Cerrado",doctora:null,duro:true},{id:U(8),fecha:null,hora_ini:"14:00:00",hora_fin:"15:00:00",motivo:"comida"}],
  perfiles_v2:[{id:"u-itzel",rol:"dueña"},{id:"u-karina",rol:"ortodoncista"}]};
-let caeBase=false, vence=false; const G=new Map(); let calendarios=0, escrituras=0;
+let caeBase=false, vence=false; const cals=new Map(); let escrituras=0; const acl=[];
 const R=(d,s=200)=>new Response(d===null?"":JSON.stringify(d),{status:s});
 globalThis.fetch=async(u,o={})=>{u=new URL(u);const m=(o.method||"GET").toUpperCase();
  if(u.host==="falso.supabase.co"){
@@ -24,9 +24,12 @@ globalThis.fetch=async(u,o={})=>{u=new URL(u);const m=(o.method||"GET").toUpperC
   if(m==="DELETE"){base[t]=base[t].filter(r=>!pasa(r));return R([]);}}
  if(u.host==="oauth2.googleapis.com")return vence?R({error:"invalid_grant"},400):R({access_token:"a",refresh_token:"r",expires_in:3600});
  if(u.host==="www.googleapis.com"){const p=u.pathname.replace("/calendar/v3","");
-  if(p==="/calendars"&&m==="POST"){calendarios++;return R({id:"cal@g"});}
-  if(p==="/calendars/cal%40g")return R({id:"cal@g"});
-  const id=p.split("/events/")[1];const b=o.body?JSON.parse(o.body):null;const norm=(e)=>{for(const k of["start","end"])if(e[k]?.dateTime&&e[k].dateTime.length===19)e[k]={...e[k],dateTime:e[k].dateTime+"-08:00"};return e;};
+  const b=o.body?JSON.parse(o.body):null;
+  if(p==="/calendars"&&m==="POST"){const id="cal"+(cals.size+1)+"@g";cals.set(id,{nombre:b.summary,G:new Map()});return R({id});}
+  const [,cid,que,id]=p.match(/^\/calendars\/([^/]+)(?:\/(events|acl)(?:\/(.+))?)?$/).map(x=>x&&decodeURIComponent(x));
+  const c=cals.get(cid);if(!c)return R({},404);if(!que)return R({id:cid});
+  if(que==="acl"){if(m==="POST"){acl.push(c.nombre+"|"+b.role+"|"+b.scope.value);return R({});}const n=acl.findIndex(x=>id==="user:"+x.split("|")[2]);if(n<0)return R({},404);acl.splice(n,1);return new Response(null,{status:204});}
+  const G=c.G;const norm=(e)=>{for(const k of["start","end"])if(e[k]?.dateTime&&e[k].dateTime.length===19)e[k]={...e[k],dateTime:e[k].dateTime+"-08:00"};return e;};
   if(m!=="GET")escrituras++;
   if(m==="GET")return R({items:[...G.values()]});
   if(m==="POST"){if(!/^[a-v0-9]{5,}$/.test(b.id))return R({e:"id"},400);if(G.has(b.id))return R({},409);G.set(b.id,norm(b));return R(b);}
@@ -36,7 +39,8 @@ globalThis.fetch=async(u,o={})=>{u=new URL(u);const m=(o.method||"GET").toUpperC
 const { default:auth }=await import(L+"google-auth.js"), { default:ahora }=await import(L+"calendario-ahora.mjs");
 const C=await import(L+"lib/calendario.mjs");
 const pide=(fn,p,t,b)=>fn(new Request("https://x.app/.netlify/functions/"+p,{method:"POST",headers:t?{authorization:"Bearer "+t}:{},body:JSON.stringify(b||{})}));
-const vivos=()=>[...G.values()].filter(e=>e.status!=="cancelled"), ev=(n,k="c")=>G.get(k+U(n).replace(/-/g,""));
+const de=(n)=>[...cals.values()].find(c=>c.nombre==="Consultorio "+n)?.G||new Map();
+const vivos=(q)=>[...de(q).values()].filter(e=>e.status!=="cancelled"), ev=(q,n,k="c")=>de(q).get(k+U(n).replace(/-/g,""));
 
 juzga((await C.sincroniza()).conectado===false,"sin conectar no hace nada");
 juzga((await pide(auth,"google-auth",null)).status===401,"un extraño no puede conectar un calendario");
@@ -45,28 +49,34 @@ juzga((await auth(new Request("https://x.app/.netlify/functions/google-auth?code
 juzga((await auth(new Request("https://x.app/.netlify/functions/google-auth?code=c&state=abc.123"))).status===400,"ni con un boleto inventado");
 const {url}=await (await pide(auth,"google-auth","tok-itzel")).json(); const st=new URL(url).searchParams.get("state");
 const vuelta=await auth(new Request(`https://x.app/.netlify/functions/google-auth?code=c&state=${st}`));
-juzga(vuelta.status===200&&calendarios===1,"ella sí: se conecta y se crea el calendario Consultorio");
-juzga(vivos().length===3,"suben las 2 citas y el bloqueo; la cancelada y la comida no");
-juzga(ev(1).summary==="Ana · Limpieza"&&ev(1).start.dateTime.startsWith(f(2)+"T10:00")&&ev(1).end.dateTime.includes("T11:00")&&/Falta su pago/.test(ev(1).description),"con nombre, hora, duración de verdad y si falta el pago");
-juzga(ev(2).summary==="Karina · Beto · Ajuste"&&ev(2).end.dateTime.includes("T17:30")&&!/pago/i.test(ev(2).description),"las de Karina, marcadas y sin nada de dinero");
-juzga(ev(9,"b").start.date===f(4)&&ev(9,"b").end.date===f(5),"el bloqueo de todo el día cae en su día");
+juzga(vuelta.status===200&&cals.size===2,"ella sí: se crean dos calendarios, el suyo y el de Karina");
+juzga(vivos("Itzel").length===3&&vivos("Karina").length===2,"cada cita y bloqueo en el suyo; el de las dos, en ambos; la cancelada y la comida no");
+juzga(ev("Itzel",1).summary==="Ana · Limpieza"&&ev("Itzel",1).start.dateTime.startsWith(f(2)+"T10:00")&&ev("Itzel",1).end.dateTime.includes("T11:00")&&/Falta su pago/.test(ev("Itzel",1).description),"con nombre, hora, duración de verdad y si falta el pago");
+juzga(ev("Karina",2).summary==="Beto · Ajuste"&&!/pago/i.test(ev("Karina",2).description),"las de Karina, sin nada de dinero");
+juzga(!ev("Karina",1)&&!ev("Itzel",2)&&!ev("Karina",9,"b"),"Karina no ve pacientes ni bloqueos de Itzel");
+juzga(ev("Itzel",9,"b").start.date===f(4)&&ev("Itzel",9,"b").end.date===f(5),"el bloqueo de todo el día cae en su día");
+juzga(!acl.length,"a Karina no se le comparte nada hasta que ella lo diga");
+juzga((await pide(ahora,"calendario-ahora","tok-karina",{accion:"karina",correo:"x@gmail.com"})).status===403&&!acl.length,"y sólo la dueña lo puede compartir");
+juzga((await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"no es correo"})).status===400&&!acl.length,"un correo mal escrito no pasa");
+await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"uno@gmail.com"});
+juzga(acl.join()==="Consultorio Karina|reader|uno@gmail.com","se comparte sólo el de Karina y sólo para ver");
+await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:"dos@gmail.com"});
+juzga(acl.join()==="Consultorio Karina|reader|dos@gmail.com","si cambia el correo, el de antes deja de verlo");
+await pide(ahora,"calendario-ahora","tok-itzel",{accion:"karina",correo:""}); juzga(!acl.length,"y se puede dejar de compartir");
 escrituras=0; await C.sincroniza(); juzga(escrituras===0,"si no cambió nada, no toca nada");
 base.citas_v2[0].hora="12:00"; base.citas_v2[1].estado="cancelada"; await C.sincroniza();
-juzga(ev(1).start.dateTime.includes("T12:00")&&ev(2).status==="cancelled","mover y cancelar en el portal se refleja");
-G.set(ev(1).id,{...ev(1),start:{dateTime:f(2)+"T18:00:00-08:00"}}); await C.sincroniza();
-juzga(ev(1).start.dateTime.includes("T12:00")&&base.citas_v2[0].hora==="12:00","arrastrar una cita en el teléfono NO mueve a la paciente");
-G.set(ev(1).id,{...ev(1),status:"cancelled"}); await C.sincroniza(); juzga(ev(1).status==="confirmed"&&base.citas_v2[0].estado==="pendiente","ni borrarla la cancela");
-G.set("telefono1",{id:"telefono1",status:"confirmed",summary:"Dentista de Toby",start:{dateTime:f(5)+"T09:00:00-08:00"},end:{dateTime:f(5)+"T11:00:00-08:00"}});
-await C.sincroniza(); const nb=base.agenda_bloqueos_v2.find(b=>b.motivo==="Dentista de Toby");
-juzga(nb&&nb.fecha===f(5)&&nb.hora_ini==="09:00"&&nb.hora_fin==="11:00"&&nb.doctora==="itzel"&&nb.duro,"lo que pone en el teléfono cierra ese horario, sólo a ella");
-await C.sincroniza(); juzga(base.agenda_bloqueos_v2.filter(b=>b.motivo==="Dentista de Toby").length===1&&vivos().filter(e=>/Toby/.test(e.summary)).length===1,"y no se duplica");
-const idT="b"+nb.id.replace(/-/g,""); G.set(idT,{...G.get(idT),start:{dateTime:f(6)+"T15:00:00-08:00"},end:{dateTime:f(6)+"T16:00:00-08:00"}}); await C.sincroniza();
-juzga(base.agenda_bloqueos_v2.find(b=>b.id===nb.id).fecha===f(6)&&base.agenda_bloqueos_v2.find(b=>b.id===nb.id).hora_ini==="15:00","moverlo en el teléfono lo mueve en la agenda");
-G.set(idT,{...G.get(idT),status:"cancelled"}); await C.sincroniza(); juzga(!base.agenda_bloqueos_v2.some(b=>b.id===nb.id),"y borrarlo lo quita de la agenda");
-G.set("vaca",{id:"vaca",status:"confirmed",summary:"Vacaciones",start:{date:f(10)},end:{date:f(13)}}); await C.sincroniza();
-juzga(base.agenda_bloqueos_v2.filter(b=>b.motivo==="Vacaciones").map(b=>b.fecha).sort().join()===[f(10),f(11),f(12)].join(),"unas vacaciones de 3 días cierran los 3");
+juzga(ev("Itzel",1).start.dateTime.includes("T12:00")&&ev("Karina",2).status==="cancelled","mover y cancelar en el portal se refleja");
+const foto=()=>JSON.stringify([base.citas_v2,base.agenda_bloqueos_v2]), antes=foto(), I=de("Itzel");
+I.set(ev("Itzel",1).id,{...ev("Itzel",1),start:{dateTime:f(2)+"T18:00:00-08:00"}});
+I.set(ev("Itzel",9,"b").id,{...ev("Itzel",9,"b"),status:"cancelled"});
+I.set("mano",{id:"mano",status:"confirmed",summary:"Toby",start:{dateTime:f(5)+"T09:00:00-08:00"},end:{dateTime:f(5)+"T11:00:00-08:00"}});
 await C.sincroniza();
-const n=vivos().length; caeBase=true; const r=await C.sincronizaYAnota(); caeBase=false; juzga(r.error&&vivos().length===n,"si la base se cae, NO borra nada de Google");
+juzga(foto()===antes,"mover, borrar o agregar en Google NO cambia nada de la agenda");
+juzga(ev("Itzel",1).start.dateTime.includes("T12:00")&&ev("Itzel",9,"b").status==="confirmed","lo movido o borrado regresa a como está en el portal");
+juzga(I.get("mano").status==="confirmed","y lo que ella agregó a mano en Google se respeta");
+base.citas_v2[0].doctora="karina"; await C.sincroniza();
+juzga(ev("Itzel",1).status==="cancelled"&&ev("Karina",1)?.status==="confirmed"&&!/pago/i.test(ev("Karina",1).description),"si una cita cambia de doctora, cambia de calendario");
+const n=vivos("Itzel").length+vivos("Karina").length; caeBase=true; const r=await C.sincronizaYAnota(); caeBase=false; juzga(r.error&&vivos("Itzel").length+vivos("Karina").length===n,"si la base se cae, NO borra nada de Google");
 base.config_v2.find(c=>c.key==="google_tokens").value=JSON.stringify({refresh_token:"r",expiry_date:1}); vence=true; await C.sincronizaYAnota(); vence=false;
 const e=JSON.parse(base.config_v2.find(c=>c.key==="google_agenda_estado").value); juzga(e.ok===false&&e.reconectar,"si Google se desconecta, queda anotado");
 juzga((await pide(ahora,"calendario-ahora",null,{accion:"sincroniza"})).status===401,"sin sesión no se puede disparar");
