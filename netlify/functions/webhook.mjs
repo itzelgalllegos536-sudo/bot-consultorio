@@ -12,6 +12,37 @@ import { responder, responderDoctora } from "./lib/isabella.mjs";
 import { quienEs } from "./lib/doctora.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
+
+/* ── LAS PLATICAS TAMBIEN EN SU BASE ──────────────────────────
+   Hasta ahora las conversaciones existian en UN solo lugar: el
+   almacen de Netlify del bot. Para verlas habia que pasar por una
+   contrasena que no se puede volver a leer, y si ese almacen se
+   pierde no hay de donde sacarlas: Meta no las guarda y un numero en
+   la API no aparece en la app de WhatsApp.
+
+   Cada mensaje, de ida y de vuelta, se copia ademas a mensajes_v2,
+   que es la tabla de ella, en su Supabase, la misma que ya lee el
+   portal. Asi las puede consultar sin depender de nadie.
+
+   Si la copia falla no pasa nada: el chat se guarda igual en el
+   almacen y la paciente recibe su respuesta. Es un espejo, no la
+   fuente. */
+async function copiaEnSuBase(waId, nombre, direccion, cuerpo, pacienteId) {
+  const texto = String(cuerpo || "").trim();
+  if (!texto) return;
+  try {
+    await agenda.sbPost("mensajes_v2", {
+      paciente_id: pacienteId || null,
+      telefono: waId,
+      nombre: nombre || null,
+      direccion,
+      cuerpo: texto,
+      origen: "whatsapp-isabella",
+    });
+  } catch (e) {
+    console.error("No pude copiar el mensaje a mensajes_v2:", e.message);
+  }
+}
 import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
 export const config = { path: "/webhook" };
@@ -267,6 +298,7 @@ async function atenderMensaje(msg, nombre) {
     ts: Date.now(),
   });
   chat.ultimoMensajePaciente = Date.now();
+  await copiaEnSuBase(waId, chat.nombre, "entrada", texto, chat.paciente?.id);
   chat.sinLeer = !quien;
   if (quien) chat.esStaff = true;
 
@@ -300,6 +332,7 @@ async function atenderMensaje(msg, nombre) {
       if (respuesta) {
         await enviarTexto(waId, respuesta);
         chat.mensajes.push({ de: "isabella", texto: respuesta, ts: Date.now() });
+        await copiaEnSuBase(waId, chat.nombre, "salida", respuesta, chat.paciente?.id);
       }
     } catch (e) {
       console.error("Isabella (doctora) falló", e);
@@ -307,6 +340,7 @@ async function atenderMensaje(msg, nombre) {
       try {
         await enviarTexto(waId, aviso);
         chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now() });
+        await copiaEnSuBase(waId, chat.nombre, "salida", aviso, chat.paciente?.id);
       } catch (e2) {}
     }
     await guardarChat(chat);
@@ -389,6 +423,7 @@ async function atenderMensaje(msg, nombre) {
             `Ahi te esperamos. Si algo cambia, escribeme por aqui.`;
           await enviarTexto(waId, gracias);
           chat.mensajes.push({ de: "isabella", texto: gracias, ts: Date.now() });
+        await copiaEnSuBase(waId, chat.nombre, "salida", gracias, chat.paciente?.id);
           await guardarChat(chat);
           await avisaADoctora(
             `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
@@ -465,6 +500,7 @@ async function atenderMensaje(msg, nombre) {
         const aviso = "Ya casi te contesta la doctora, sigue pendiente 🙂";
         await enviarTexto(waId, aviso);
         chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now(), inventado: true, pauso: ["en pausa"] });
+        await copiaEnSuBase(waId, chat.nombre, "salida", aviso, chat.paciente?.id);
       }
 
       await guardarChat(chat);
@@ -601,6 +637,7 @@ async function atenderMensaje(msg, nombre) {
         pauso: paraLaDoctora.length ? paraLaDoctora.map((x) => x.tipo) : undefined,
         inventado: respuesta ? undefined : true,   // el texto lo puso el sistema, no el modelo
       });
+      await copiaEnSuBase(waId, chat.nombre, "salida", aMandar, chat.paciente?.id);
     }
   } catch (e) {
     console.error("Isabella falló", e);
@@ -609,6 +646,7 @@ async function atenderMensaje(msg, nombre) {
     try {
       await enviarTexto(waId, disculpa);
       chat.mensajes.push({ de: "isabella", texto: disculpa, ts: Date.now() });
+        await copiaEnSuBase(waId, chat.nombre, "salida", disculpa, chat.paciente?.id);
     } catch {}
     chat.avisos.push({
       tipo: "duda",
