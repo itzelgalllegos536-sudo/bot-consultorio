@@ -446,8 +446,26 @@ async function atenderMensaje(msg, nombre) {
       await avisaADoctora(
         `🔇 ${chat.nombre || "+" + waId} escribió otra vez\n\n` +
         `"${String(texto || "").trim().slice(0, 300)}"\n\n` +
-        `Esta conversación está en pausa, así que no le contesté. Cuando quieras que siga, dime "sigue tú con ${chat.nombre || waId}".`
+        `Esta conversación está en pausa, así que no le contesté yo. Cuando quieras que siga, dime "sigue tú con ${chat.nombre || waId}".`
       );
+
+      /* A la doctora le llega el aviso, pero del lado de la paciente
+         esto se sentia igual que ser ignorada: escribia y no pasaba
+         nada. Que la conversacion la este atendiendo la doctora es
+         asunto de aqui adentro, no de ella.
+
+         Se le contesta una linea, y no mas de una vez cada media
+         hora, para no acabar mandandole lo mismo cinco veces si
+         escribe cinco mensajes seguidos. */
+      const ESPERA = 30 * 60 * 1000;
+      const ultima = [...(chat.mensajes || [])].reverse()
+        .find((m) => m.de === "isabella" || m.de === "doctora");
+      if (!ultima || Date.now() - Number(ultima.ts || 0) > ESPERA) {
+        const aviso = "Ya casi te contesta la doctora, sigue pendiente 🙂";
+        await enviarTexto(waId, aviso);
+        chat.mensajes.push({ de: "isabella", texto: aviso, ts: Date.now(), inventado: true, pauso: ["en pausa"] });
+      }
+
       await guardarChat(chat);
       return;
     }
