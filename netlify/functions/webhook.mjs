@@ -487,6 +487,29 @@ async function atenderMensaje(msg, nombre) {
       x.tipo === "hablar_con_doctora" || x.tipo === "urgente" ||
       x.tipo === "no_se" || x.tipo === "hoy_mismo");
 
+    /* ── LO QUE SE MOVIO EN LA AGENDA SE AVISA ────────────────
+       Los avisos de tipo 'cita' -aparto, confirmo, cancelo- no
+       estaban en la lista de arriba, asi que no disparaban ninguna
+       alerta. Lo unico que le llegaba a la doctora era el eco de la
+       platica, donde se pierde entre todo lo demas.
+
+       Alguien aparto un lunes de 4 a 6 y ella se entero viendo la
+       agenda dias despues, sin saber de quien era la cita. Eso no se
+       puede quedar en un eco: es lo unico del bot que le ocupa una
+       hora de su dia.
+
+       No pausa la conversacion. Agendar no necesita que ella tome la
+       platica; solo que se entere en el momento. */
+    const movimientos = avisos.filter((x) => x.tipo === "cita");
+    if (movimientos.length) {
+      const quien = chat.nombre ? `${chat.nombre} (+${waId})` : `+${waId}`;
+      await avisaADoctora(
+        `📅 Se movió tu agenda\n${quien}\n\n` +
+        movimientos.map((x) => `· ${x.detalle}`).join("\n") +
+        `\n\nSi quieres que le diga algo, contéstame aquí.`
+      );
+    }
+
     /* ── el reenvío de cada plática ──────────────────────────────
        La doctora no puede abrir WhatsApp con este número —uno en la
        API de Meta deja de funcionar en la app—, así que sin esto se
@@ -497,7 +520,7 @@ async function atenderMensaje(msg, nombre) {
        que contestó Isabella. No se manda cuando ya va a salir un
        aviso más grande por lo mismo, para no mandarle dos por un
        mensaje. */
-    if (!paraLaDoctora.length && respuesta) {
+    if (!paraLaDoctora.length && !movimientos.length && respuesta) {
       const quien = chat.nombre ? `${chat.nombre} (+${waId})` : `+${waId}`;
       await avisaADoctora(
         `💬 ${quien}

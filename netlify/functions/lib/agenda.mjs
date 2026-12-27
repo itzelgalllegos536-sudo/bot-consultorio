@@ -618,6 +618,50 @@ export async function apartar({
     throw e;
   }
   const pagaAnticipo = conocido ? Boolean(reglas.pago_conocidos) : true;
+
+  /* ── SI AGENDAN, SE LES ABRE EXPEDIENTE ───────────────────────
+     Quien escribe por primera vez no tiene expediente todavia -es
+     obvio: la doctora no la conoce-. Pero en cuanto AGENDA deja de
+     ser un contacto y es una paciente, y su cita tiene que quedar
+     colgada de un expediente para que aparezca en su ficha, en su
+     historial y en todo lo que el portal arma por paciente_id.
+
+     Antes esto se guardaba con paciente_id en null: la cita quedaba
+     suelta, con el nombre escrito a mano y nada mas, y la doctora
+     tenia que capturar el expediente despues. Ahora se abre aqui, con
+     lo unico que se tiene por WhatsApp -nombre y telefono-, y queda
+     marcado de donde salio para que ella lo complete cuando llegue.
+
+     Si la creacion falla, la cita se aparta de todos modos: vale mas
+     una cita sin expediente que perder la cita. */
+  if (!pacienteId && nombre) {
+    try {
+      const partes = String(nombre).trim().split(/\s+/);
+      const base = {
+        nombre: partes[0] || String(nombre).trim(),
+        apellidos: partes.slice(1).join(" "),
+        telefono,
+      };
+      let abierto;
+      try {
+        abierto = await sbPost("pacientes_v2", {
+          ...base,
+          origen: "whatsapp",
+          notas: "Expediente abierto solo al agendar por WhatsApp: faltan sus datos.",
+        });
+      } catch (e) {
+        /* si la tabla no tiene esas columnas, se abre con lo minimo:
+           nombre y telefono bastan para que la cita quede colgada */
+        console.error("Expediente completo falló, voy con lo mínimo:", e.message);
+        abierto = await sbPost("pacientes_v2", base);
+      }
+      const id = Array.isArray(abierto) ? abierto[0]?.id : abierto?.id;
+      if (id) pacienteId = id;
+    } catch (e) {
+      console.error("No pude abrirle expediente a", nombre, "-", e.message);
+    }
+  }
+
   const cuerpo = {
     nombre, telefono,
     paciente_id: pacienteId,
