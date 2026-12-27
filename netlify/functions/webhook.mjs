@@ -436,6 +436,7 @@ async function atenderMensaje(msg, nombre) {
     if (!desde || Date.now() - desde > PAUSA_MAXIMA) {
       chat.pausado = false;
       chat.pausadoEn = null;
+      chat.esperando = null;
       await avisaADoctora(
         `▶️ Isabella vuelve a contestarle a ${chat.nombre || "+" + waId}\n\n` +
         `Llevaba rato en pausa y el paciente escribió otra vez. Si todavía quieres atenderlo tú, dímelo y la vuelvo a pausar.`
@@ -515,12 +516,29 @@ async function atenderMensaje(msg, nombre) {
       const paraHoy = paraLaDoctora.some((x) => x.tipo === "hoy_mismo");
       const quienEscribe = chat.nombre ? `${chat.nombre} (${waId})` : waId;
       const loQueDijo = String(texto || "").trim().slice(0, 200);
+
+      /* ── LA PREGUNTA, NO EL REPORTE ───────────────────────────
+         El aviso decia "Isabella no contesto" y debajo el detalle.
+         Eso es un parte de lo que paso, y a un parte no se le
+         contesta nada: la doctora lo leia, no habia nada que
+         responder, y la conversacion se quedaba en pausa hasta que
+         se acordara. A Rubi la dejo tres horas.
+
+         Ahora el aviso carga la pregunta concreta que Isabella
+         necesita, y queda anotada en el chat como pendiente. Lo que
+         la doctora conteste se lo lleva Isabella a la paciente sola:
+         el lado de la doctora lee este pendiente en su contexto. */
+      const pregunta = paraLaDoctora.map((x) => x.pregunta).filter(Boolean)[0] || "";
+      if (pregunta) chat.esperando = { pregunta, desde: Date.now(), dijo: loQueDijo };
       await avisaADoctora(
         `${urge ? "🚨 URGENTE"
             : paraHoy ? "⏱ Quiere cita HOY"
             : "✋ Isabella no contestó"}\n${quienEscribe}\n\n` +
         `Dijo: "${loQueDijo}"\n\n` +
         paraLaDoctora.map((x) => `· ${x.detalle}`).join("\n") +
+        /* la pregunta va al final y sola: es lo que ella tiene que
+           contestar, y contestandola aqui mismo Isabella sigue */
+        (pregunta ? `\n\n❓ ${pregunta}\n\nContéstame aquí y yo se lo paso.` : "") +
         (paraHoy
           ? `\n\nLe dije que ibas a confirmar y me quedo esperando. ` +
             `Si la aceptas, dime a qué hora y cuánto le cobro: yo le mando ` +

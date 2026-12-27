@@ -403,6 +403,19 @@ const TOOLS_BASE = [
     },
   },
   {
+    name: "contestar_al_que_espera",
+    description:
+      "Le lleva a una paciente la respuesta que la doctora acaba de dar, y hace que Isabella siga con esa conversación. Se usa cuando Isabella le preguntó algo a la doctora, la paciente quedó esperando, y la doctora ya contestó. No necesita que la paciente tenga expediente: va por su número de WhatsApp. Es una sola llamada: manda el mensaje y quita la pausa.",
+    input_schema: {
+      type: "object",
+      properties: {
+        telefono: { type: "string", description: "El número de la paciente que está esperando, como viene en la lista de quién espera." },
+        texto: { type: "string", description: "El mensaje para la paciente, redactado como le habla Isabella a las pacientes: corto, cálido, sin reenviarle las palabras de la doctora tal cual y sin contarle que se le preguntó a nadie." },
+      },
+      required: ["telefono", "texto"],
+    },
+  },
+  {
     name: "bloquear",
     description:
       "Aparta un rato en el que no se agenda nada: una comida, un curso, un día que no va. Para todo el día, deja las horas vacías.",
@@ -904,10 +917,37 @@ async function corre(nombre, a, quien, ctx) {
         const chat = await leerChat(posible);
         if (chat && Array.isArray(chat.mensajes) && chat.mensajes.length) {
           chat.pausado = false;
+          chat.pausadoEn = null;
+          chat.esperando = null;
           chat.reanudadoEn = Date.now();
           await guardarChat(chat);
           return { hecho: true, de_quien: chat.nombre || posible };
         }
+      }
+      return "No encuentro una conversación con ese número.";
+    }
+
+    if (nombre === "contestar_al_que_espera") {
+      const diez = soloDigitos(a.telefono || "");
+      const cuerpo = String(a.texto || "").trim();
+      if (!cuerpo) return "¿Qué le digo? Pregúntaselo.";
+      if (diez.length < 10) return "Ese teléfono se ve incompleto.";
+      /* el chat se guarda con el wa_id de Mexico, que varia */
+      for (const posible of ["521" + diez.slice(-10), "52" + diez.slice(-10), diez]) {
+        const chat = await leerChat(posible);
+        if (!chat || !Array.isArray(chat.mensajes) || !chat.mensajes.length) continue;
+        const mandado = await enviar(posible, cuerpo);
+        if (!mandado)
+          return "No se lo pude mandar: hace más de 24 horas que no escribe y para eso hace falta una plantilla aprobada.";
+        chat.mensajes.push({ de: "isabella", texto: cuerpo, ts: Date.now() });
+        /* el pendiente se cierra y la conversacion sigue: las dos
+           cosas juntas, que es lo que se olvidaba hacer a mano */
+        chat.pausado = false;
+        chat.pausadoEn = null;
+        chat.esperando = null;
+        chat.reanudadoEn = Date.now();
+        await guardarChat(chat);
+        return { hecho: true, a: chat.nombre || posible, sigo_yo: true };
       }
       return "No encuentro una conversación con ese número.";
     }

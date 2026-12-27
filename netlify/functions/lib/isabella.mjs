@@ -2,6 +2,7 @@ import { SYSTEM_PROMPT } from "./conocimiento.mjs";
 import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
+import { listarChats } from "./comun.mjs";
 
 const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 
@@ -10,7 +11,8 @@ const TOOLS = [
     name: "registrar_aviso",
     description:
       "Registra algo que la doctora debe ver en su bandeja: datos de seguro, urgencia, la persona pide hablar con la doctora, queja, o una duda que no puedes resolver. Para citas usa las herramientas de agenda. " +
-      "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando con la doctora y que en un momento le contestan. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
+      "Cuando registres algo que necesita respuesta de la doctora, en 'pregunta' va LA PREGUNTA que ella tiene que contestarte, redactada para que la pueda resolver de un renglón: 'Rubi quiere agendar limpieza, ¿a qué hora la meto y cuánto le cobro?'. No un reporte de lo que pasó: una pregunta. Lo que ella conteste se lo mandas tú a la paciente, así que pregunta lo que de verdad te hace falta para poder contestarle. "
+      + "Usa el tipo 'no_se' cuando NO estés segura de algo: le llega un WhatsApp a la doctora y la conversación queda en pausa. Vale más que la doctora conteste tarde a que tú inventes un dato. PERO AUN ASÍ LE CONTESTAS A LA PERSONA: una línea corta diciéndole que lo estás confirmando con la doctora y que en un momento le contestan. Nunca la dejes sin respuesta: desde su lado, el silencio se siente igual que si la hubieran ignorado. Lo que no haces es inventar el dato. " +
       "Usa 'hoy_mismo' cuando pidan cita para hoy o para dentro de un rato: ahí SÍ le contestas 'déjame confirmarlo con la doctora y te aviso', y ella decide si alcanza a atenderlos.",
     input_schema: {
       type: "object",
@@ -18,6 +20,10 @@ const TOOLS = [
         tipo: {
           type: "string",
           enum: ["cita", "seguro", "urgente", "hablar_con_doctora", "queja", "duda", "no_se", "hoy_mismo"],
+        },
+        pregunta: {
+          type: "string",
+          description: "La pregunta concreta que la doctora tiene que contestar para que tú puedas seguir con la paciente. Una sola, de un renglón. Déjala vacía solo si de verdad no hay nada que preguntar.",
         },
         detalle: {
           type: "string",
@@ -102,7 +108,7 @@ const TOOLS = [
 
 async function ejecutar(nombre, args, chat, avisos) {
   if (nombre === "registrar_aviso") {
-    avisos.push({ tipo: args.tipo, detalle: args.detalle });
+    avisos.push({ tipo: args.tipo, detalle: args.detalle, pregunta: args.pregunta || "" });
     return "Registrado. La doctora lo verá en su bandeja.";
   }
 
@@ -314,12 +320,49 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700, traza
  * para que este archivo no dependa de WhatsApp ni de los blobs.
  * Devuelve { texto }.
  */
+/* ── QUIEN ESTA ESPERANDO AHORITA ─────────────────────────────
+   Isabella le pregunta algo a la doctora y la conversacion con la
+   paciente se queda en pausa. Antes el lado de la doctora no sabia
+   que eso existia: ella contestaba y la respuesta se quedaba ahi,
+   mientras la paciente seguia esperando. Rubi espero tres horas.
+
+   Esto le pone enfrente, en cada mensaje, quien esta esperando y
+   desde hace cuanto, para que al contestarle Isabella sepa a quien
+   le toca esa respuesta y se la lleve. */
+async function quienEspera() {
+  let chats = [];
+  try { chats = await listarChats(); } catch { return ""; }
+  const esperando = chats
+    .filter((c) => c?.esperando?.pregunta && c.pausado)
+    .sort((a, b) => Number(a.esperando.desde || 0) - Number(b.esperando.desde || 0));
+  if (!esperando.length) return "";
+
+  const rato = (ts) => {
+    const min = Math.round((Date.now() - Number(ts || 0)) / 60000);
+    if (!Number.isFinite(min) || min < 1) return "hace nada";
+    if (min < 60) return `hace ${min} min`;
+    const h = Math.floor(min / 60);
+    return `hace ${h} h${min % 60 ? ` ${min % 60} min` : ""}`;
+  };
+  return `\n\n# Quién está esperando una respuesta tuya\n` +
+    esperando.map((c) =>
+      `- **${c.nombre || "+" + c.wa_id}** (${c.wa_id}), ${rato(c.esperando.desde)}. ` +
+      `Dijo: "${String(c.esperando.dijo || "").slice(0, 150)}". ` +
+      `Te pregunté: ${c.esperando.pregunta}`
+    ).join("\n") +
+    `\n\nSi su mensaje contesta alguna de éstas, aunque sea de pasada y sin decir a quién: ` +
+    `usa contestar_al_que_espera con el número de esa paciente. Tú le redactas el mensaje como le hablas ` +
+    `a las pacientes —corto y cálido, no le reenvíes las palabras de la doctora tal cual, y no le cuentes ` +
+    `que se le preguntó a nadie—. Esa herramienta manda y quita la pausa de una vez. No le preguntes a la ` +
+    `doctora si lo mandas: ya te contestó, y la paciente lleva rato esperando. Eso es lo único que importa aquí.`;
+}
+
 export async function responderDoctora(chat, quien, enviar) {
   const messages = historialParaClaude(chat.mensajes);
   let reglas = null, tipos = [];
   try { ({ reglas, tipos } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
   const texto = await vuelta({
-    system: promptDoctora(quien, reglas, tipos),
+    system: promptDoctora(quien, reglas, tipos) + (await quienEspera()),
     tools: TOOLS_DOCTORA,
     messages,
     maxTokens: 900,
