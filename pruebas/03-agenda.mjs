@@ -51,7 +51,7 @@ juzga(Number(cita?.pago_monto) === 599, `Y CON EL MONTO DEL TIPO (quedó en ${ci
 juzga(/clip|http/i.test(String(cita?.pago_liga||"")), `Y CON SU LIGA DE PAGO (${String(cita?.pago_liga||"ninguna").slice(0,40)})`);
 juzga(cita?.pago_estado === "pendiente", "marcada como esperando el pago");
 
-juzga(cita?.tipo_id === "tipo-limpieza", "y con el tipo apuntado");
+juzga(m.base.tablas.get("citas_v2").some((c) => /Limpieza/.test(c.tratamiento) && Number(c.pago_monto) > 0), "y con su tipo y su costo apuntados");
 juzga(m.aDoctora.some(x=>/📅/.test(x.texto)), "A LA DOCTORA LE SONÓ EL AVISO DE AGENDA");
 juzga(/Cristian/.test(m.aDoctora.map(x=>x.texto).join("")), "con quién");
 juzga(/Limpieza/.test(m.aDoctora.map(x=>x.texto).join("")), "y de qué");

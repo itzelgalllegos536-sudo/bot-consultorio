@@ -405,10 +405,10 @@ async function atenderMensaje(msg, nombre) {
           const dePago = !cobro ? ""
             : cobro.liga
               ? (en
-                ? `\n\nTo secure your spot, the ${enDinero(cobro.monto, cobro.moneda)} deposit is still pending. You can pay it here:\n${cobro.liga}`
-                : `\n\nPara dejarla fija falta el anticipo de ${enDinero(cobro.monto, cobro.moneda)}. Lo puedes pagar aquí:\n${cobro.liga}`)
-              : (en ? `\n\nWe'll send you the deposit link here in a moment.`
-                    : `\n\nEn un momento te mandamos por aquí la liga del anticipo.`);
+                ? `\n\nTo secure your spot, your payment of ${enDinero(cobro.monto, cobro.moneda)} is still pending. You can pay here:\n${cobro.liga}`
+                : `\n\nPara dejarla fija falta tu pago de ${enDinero(cobro.monto, cobro.moneda)}. Lo puedes hacer aquí:\n${cobro.liga}`)
+              : (en ? `\n\nWe'll send you the payment link here in a moment.`
+                    : `\n\nEn un momento te mandamos por aquí tu liga de pago.`);
           const gracias = (en
             ? `Thank you! Your appointment on ${cuandoEl} is confirmed. If anything changes, just message me here.`
             : `Listo, tu cita del ${cuandoEl} queda confirmada. Si algo cambia, escríbeme por aquí.`) + dePago;
@@ -419,8 +419,8 @@ async function atenderMensaje(msg, nombre) {
           await avisaADoctora(
             `\u2705 Confirmo su cita\n\n${cita.nombre || chat.nombre || waId}\n${cuando}` +
               (cita.tratamiento ? `\n${cita.tratamiento}` : "") +
-              (cobro?.liga ? `\n\nYa le mandé la liga del anticipo: ${enDinero(cobro.monto, cobro.moneda)}` : "") +
-              (cobro?.falta ? `\n\n\u26A0\uFE0F Debe anticipo y no le pude mandar la liga: ` +
+              (cobro?.liga ? `\n\nYa le mandé su liga de pago: ${enDinero(cobro.monto, cobro.moneda)}` : "") +
+              (cobro?.falta ? `\n\n\u26A0\uFE0F No ha pagado y no le pude mandar la liga: ` +
                 (cobro.falta === "monto" ? "la cita no dice de cuánto es." : "Clip no contestó.") + " Mándasela tú." : "")
           ).catch(() => {});
           return;

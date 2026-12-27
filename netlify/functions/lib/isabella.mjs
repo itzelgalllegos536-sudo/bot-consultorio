@@ -2,8 +2,8 @@ import { SYSTEM_PROMPT } from "./conocimiento.mjs";
 import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
-import { listarChats } from "./comun.mjs";
-import { buscaTipo, cobroPendiente, enDinero } from "./cobro.mjs";
+import { listarChats, leerChat } from "./comun.mjs";
+import { buscaTipo, cobroPendiente, enDinero, esDeAlta } from "./cobro.mjs";
 
 const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 
@@ -67,7 +67,7 @@ const TOOLS = [
   {
     name: "liga_de_pago",
     description:
-      "Te da la liga para pagar el anticipo de una cita que ya existe. Úsala cuando la pida, cuando pregunte cómo pagar, o cuando ver_mis_citas diga que falta el anticipo y la persona te esté hablando de esa cita. Mándasela tal cual en tu mensaje.",
+      "Te da la liga para pagar el anticipo de una cita que ya existe. Úsala cuando la pida, cuando pregunte cómo pagar, o cuando ver_mis_citas diga que no está pagada y la persona te esté hablando de esa cita. Mándasela tal cual en tu mensaje.",
     input_schema: {
       type: "object",
       properties: { cita_id: { type: "string", description: "El id que te dio ver_mis_citas" } },
@@ -156,7 +156,7 @@ async function ejecutar(nombre, args, chat, avisos) {
           hora: c.hora,
           tratamiento: c.tratamiento || "por definir",
           estado: c.estado,
-          falta_anticipo: Boolean(c.pago_requerido) && c.pago_estado !== "pagado",
+          pagada: c.pago_estado === "pagado",
           confirmar_antes_de: agenda.limiteEnPalabras(c, reglas),
         })),
       });
@@ -178,16 +178,16 @@ async function ejecutar(nombre, args, chat, avisos) {
       const laLiga = async () => {
         const cobro = await cobroPendiente(cita);
         if (!cobro) return null;
-        if (cobro.liga) return `Falta el anticipo de ${enDinero(cobro.monto, cobro.moneda)}. Mándale esta liga TAL CUAL en tu mensaje: ${cobro.liga}`;
+        if (cobro.liga) return `Falta su pago de ${enDinero(cobro.monto, cobro.moneda)}. Mándale esta liga TAL CUAL en tu mensaje: ${cobro.liga}`;
         avisos.push({
           tipo: "cita",
-          detalle: `${cita.nombre || "La paciente"} necesita la liga de su anticipo y no la pude hacer: ` +
+          detalle: `${cita.nombre || "La paciente"} necesita su liga de pago y no la pude hacer: ` +
             (cobro.falta === "monto" ? "la cita no dice de cuánto es." : "Clip no contestó.") + " Mándasela tú.",
         });
-        return "Falta el anticipo, pero la liga no salió todavía. Dile que en un momento se la mandamos por aquí. No inventes una liga ni un monto.";
+        return "Falta su pago, pero la liga no salió todavía. Dile que en un momento se la mandamos por aquí. No inventes una liga ni un monto.";
       };
       if (nombre === "liga_de_pago")
-        return (await laLiga()) || "Esa cita no debe anticipo. No le cobres nada.";
+        return (await laLiga()) || "Esa cita no debe nada. No le cobres.";
       if (nombre === "confirmar_cita") {
         await agenda.confirmar(cita.id);
         const porPagar = await laLiga().catch((e) => { console.error("Liga:", e.message); return null; });
@@ -238,21 +238,20 @@ async function ejecutar(nombre, args, chat, avisos) {
     }
 
     if (nombre === "apartar_cita") {
-      /* De que tipo es la cita. Sin esto queda sin precio y sin
-         anticipo: en la agenda salia "Anticipo $0" y el seguimiento
-         le decia al paciente que no habia pagado cero pesos.
-         Se busca por nombre, que es como el modelo lo ve en la
-         lista, en espanol o en ingles. */
-      let tipoId = null;
-      if (args.tipo) {
-        try {
-          const t = await buscaTipo({ nombre: args.tipo });
-          if (t) tipoId = t.clave;
-        } catch (e) { console.error("No pude resolver el tipo", args.tipo, "-", e.message); }
-      }
+      /* Cual de las tres es, y con ella su costo. Entre primera vez y
+         seguimiento no decide el modelo: decide si ya es paciente. */
+      const en = paciente?.idioma === "en";
+      const deAlta = await esDeAlta(paciente?.id);
+      const tipo = (await buscaTipo({ nombre: args.tipo, deAlta, en })) ||
+        (await buscaTipo({ nombre: args.motivo, deAlta, en })) ||
+        (deAlta ? null : await buscaTipo({ nombre: "primera vez", deAlta: false, en }));
+      if (!tipo)
+        return "NO la aparté: ya es paciente y lo que pide no es seguimiento ni limpieza. " +
+          "Dile que en un momento le confirmas su cita, y registra un aviso preguntándole a la doctora qué cita le pone y cuánto se le cobra.";
 
       const { cita, pagaAnticipo, aprobar, anticipo, moneda, liga } = await agenda.apartar({
-        tipoId,
+        tipoId: tipo.clave,
+        en,
         origen: "whatsapp",
         fecha: args.fecha,
         hora: args.hora,
@@ -260,18 +259,20 @@ async function ejecutar(nombre, args, chat, avisos) {
            120 de la doctora. Aqui iba 60 fijo, o sea que una cita que
            el paciente pidio por WhatsApp se apartaba a la mitad de lo
            que de verdad dura y la siguiente quedaba encimada. */
-        duracion: Number(args.duracion_min) || null,
+        duracion: Number(args.duracion_min) || tipo.duracion_min || null,
         nombre: args.nombre,
         telefono: chat.wa_id,
         pacienteId: paciente ? paciente.id : null,
-        tratamiento: args.motivo || "",
+        tratamiento: tipo.nombre,
+        motivo: args.motivo || "",
         conocido: Boolean(paciente),
       });
       avisos.push({
         tipo: "cita",
-        detalle: `Apartó cita por WhatsApp: ${args.nombre} · ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} · ${args.motivo || "motivo sin especificar"}${pagaAnticipo ? (Number(cita?.pago_monto) > 0
-            ? ` · falta anticipo de $${Number(cita.pago_monto).toLocaleString("es-MX")}`
-            : " · falta anticipo") : ""}. Falta que la apruebes.`,
+        detalle: `Apartó cita por WhatsApp: ${args.nombre} · ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} · ` +
+          `${tipo.nombre}${args.motivo ? ` (${args.motivo})` : ""}. ` +
+          (liga ? `Ya le di su liga de ${enDinero(anticipo, moneda)}.`
+                : `\u26A0\uFE0F NO salió su liga de ${enDinero(anticipo, moneda)}: mándasela tú.`),
       });
       const dinero = anticipo
         ? `$${Number(anticipo).toLocaleString("es-MX")} ${moneda || "MXN"}` : null;
@@ -486,6 +487,26 @@ function deDondeLlego(chat) {
    decía 28 dólares donde la página cobraba 17. Si la consulta falla,
    NO se inventa una lista: se le dice que no la tiene, y por su regla
    de "si no sabes, no contestes" eso la manda con la doctora. */
+/* Ya le salio la plantilla de su cita, que no lleva liga. En cuanto
+   contesta -lo que sea, no solo el boton- se le puede mandar. */
+async function ligaPorMandar(chat) {
+  try {
+    let a = chat.citaDelAviso;
+    if (!a?.id && /^52/.test(String(chat.wa_id))) {
+      const d = agenda.diezDigitos(chat.wa_id);
+      a = (await leerChat(String(chat.wa_id).startsWith("521") ? "52" + d : "521" + d)).citaDelAviso;
+    }
+    if (!a?.id || Date.now() - Number(a.ts || 0) > 72 * 36e5) return "";
+    const cita = await agenda.citaPorId(a.id);
+    const cobro = cita && await cobroPendiente(cita);
+    if (!cobro?.liga) return "";
+    if ((chat.mensajes || []).some((m) => String(m.texto || "").includes(cobro.liga))) return "";
+    return `\n\n# Falta mandarle su liga\nHace poco le avisamos de su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)} ` +
+      `(${cita.tratamiento}), que no está pagada. Contéstale lo que te dijo y, en ese mismo mensaje, dale su liga TAL CUAL para dejarla fija: ` +
+      `${enDinero(cobro.monto, cobro.moneda)} ${cobro.liga}. Si quiere cancelarla o cambiarla, no se la mandes: atiende eso primero.`;
+  } catch (e) { console.error("Liga por mandar:", e.message); return ""; }
+}
+
 async function listaDePrecios(en) {
   let tipos = [];
   try {
@@ -528,7 +549,11 @@ export async function responder(chat) {
     `Número: +${chat.wa_id}. ${quien}\n` +
     `Hoy es ${agenda.fechaEnPalabras(agenda.hoyISO())} de ${new Date().getFullYear()}.` +
     deDondeLlego(chat) +
-    (await listaDePrecios(chat.paciente?.idioma === "en"));
+    (await listaDePrecios(chat.paciente?.idioma === "en")) +
+    (await ligaPorMandar(chat)) +
+    ((await esDeAlta(chat.paciente?.id))
+      ? "\n\nYa es paciente dado de alta: su consulta es la de seguimiento (revisión), no la de primera vez."
+      : "\n\nNo ha venido antes: su consulta es la de primera vez, no la de seguimiento.");
 
   /* si la lista de citas vino vacia, Isabella se queda sin precios y
      por su propia regla manda a la doctora: que quede dicho aqui, que

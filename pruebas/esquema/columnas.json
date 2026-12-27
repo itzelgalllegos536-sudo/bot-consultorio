@@ -2,25 +2,119 @@
   "_nota": "Salido del SQL Editor de la doctora. Ver LEEME.md para volver a sacarlo.",
   "_fecha": "2026-12-26",
   "mensajes_v2": {
-    "columnas": ["id","telefono","nombre","paciente_id","direccion","cuerpo","autor","leido","twilio_sid","created_at"],
-    "obligatorias": ["telefono","direccion","cuerpo"],
+    "columnas": [
+      "id",
+      "telefono",
+      "nombre",
+      "paciente_id",
+      "direccion",
+      "cuerpo",
+      "autor",
+      "leido",
+      "twilio_sid",
+      "created_at"
+    ],
+    "obligatorias": [
+      "telefono",
+      "direccion",
+      "cuerpo"
+    ],
     "valores": {
-      "direccion": ["entrante","saliente"],
-      "autor": ["paciente","isabella","manual","sistema"]
+      "direccion": [
+        "entrante",
+        "saliente"
+      ],
+      "autor": [
+        "paciente",
+        "isabella",
+        "manual",
+        "sistema"
+      ]
     }
   },
   "citas_v2": {
-    "columnas": ["id","paciente_id","nombre","telefono","fecha","hora","tratamiento","tipo_id","estado",
-                 "duracion_min","doctora","creada_por","requiere_aprobacion","pago_requerido","notas",
-                 "confirmada_en","limite_confirma","recordatorio_48_en","recordatorio_24_en",
-                 "aviso_sin_confirmar_en","esp_avisado_en","pago_monto","pago_estado"],
-    "obligatorias": ["nombre","fecha","hora"],
-    "valores": {}
+    "columnas": [
+      "id",
+      "hora",
+      "fecha",
+      "notas",
+      "estado",
+      "nombre",
+      "origen",
+      "doctora",
+      "pago_en",
+      "llego_en",
+      "pago_ref",
+      "telefono",
+      "pago_liga",
+      "subtitulo",
+      "cerrada_en",
+      "creada_por",
+      "created_at",
+      "pago_monto",
+      "aprobada_en",
+      "catalogo_id",
+      "paciente_id",
+      "pago_estado",
+      "pago_moneda",
+      "tratamiento",
+      "acompanantes",
+      "cancelada_en",
+      "duracion_min",
+      "especialista",
+      "tratamientos",
+      "aviso_pago_en",
+      "confirmada_at",
+      "confirmada_en",
+      "gcal_event_id",
+      "apartada_hasta",
+      "confirmada_por",
+      "confirmada_via",
+      "esp_avisado_en",
+      "pago_requerido",
+      "pre_enviado_en",
+      "especialista_id",
+      "limite_confirma",
+      "post_enviado_en",
+      "rec_24h_enviado",
+      "rec_48h_enviado",
+      "cancelada_motivo",
+      "consentimiento_id",
+      "consent_enviado_en",
+      "consent_firmado_en",
+      "especialista_aviso",
+      "recordatorio_24_en",
+      "recordatorio_48_en",
+      "requiere_aprobacion",
+      "recordatorio_enviado",
+      "aviso_sin_confirmar_en"
+    ],
+    "obligatorias": [
+      "nombre",
+      "fecha",
+      "hora"
+    ],
+    "valores": {},
+    "_de": "filas reales pegadas por la doctora, 26 dic 2026"
   },
   "pacientes_v2": {
-    "columnas": ["id","nombre","apellidos","telefono","idioma","origen","notas","created_at",
-                 "compartido_con","clic_en","seguro"],
-    "obligatorias": ["nombre"],
-    "valores": {}
+    "columnas": [
+      "id",
+      "nombre",
+      "apellidos",
+      "telefono",
+      "idioma",
+      "origen",
+      "notas",
+      "created_at",
+      "compartido_con",
+      "clic_en",
+      "seguro"
+    ],
+    "obligatorias": [
+      "nombre"
+    ],
+    "valores": {},
+    "_de": "SIN COMPROBAR: inferidas del código"
   }
 }

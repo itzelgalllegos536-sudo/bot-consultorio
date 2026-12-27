@@ -12,7 +12,7 @@ const m=montaMundo({semilla:{agenda_reglas_v2:reglas,agenda_tipos_v2:[],config_v
   cita("mx","Ana Mex","6645550001",47.9,{pago_requerido:true,pago_monto:299,pago_estado:"por_enviar"}),
   cita("us","Bree Usa","6195550002",47.9),
   cita("no","Rechazada","6645550003",47.9),
-  cita("libre","Sin Deuda","6645550004",47.9),
+  cita("libre","Ya Pagó","6645550004",47.9,{pago_requerido:true,pago_monto:599,pago_estado:"pagado"}),
   cita("rara","Sin Monto","664 555-0005",47.9,{pago_requerido:true,tratamiento:"Algo raro"}),
 ]}});
 /* Meta rechaza a uno; se guarda a donde y con que se mando */
@@ -48,7 +48,7 @@ const ana=dichoA("5216645550001"); console.log("── a Ana ──\n"+ana);
 juzga(/confirmada/.test(ana)&&/pay\.clip\.mx/.test(ana)&&/\$299 MXN/.test(ana),"Ana confirma y en ese momento recibe la liga con el monto");
 await entra(webhook,boton("5216645550004","Confirmo"));
 const libre=dichoA("5216645550004"); console.log("── a la que no debe ──\n"+libre);
-juzga(/confirmada/.test(libre)&&!/clip|anticipo/i.test(libre),"a la que no debe nada no se le cobra");
+juzga(/confirmada/.test(libre)&&!/clip|anticipo/i.test(libre),"a la que ya pagó no se le vuelve a cobrar");
 await entra(webhook,boton("5216645550005","Confirmo"));
 juzga(/En un momento te mandamos/.test(dichoA("5216645550005")),"sin monto: no se inventa, se le dice que ahorita se la mandan");
 juzga(m.aDoctora.some(x=>/Sin Monto/.test(x.texto)&&/no dice de cuánto/.test(x.texto)),"y a la doctora se le avisa que falta");

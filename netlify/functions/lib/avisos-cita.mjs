@@ -149,17 +149,32 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
      la haya leído. Antes de pagar la lee en la página. */
   const politica = pagado ? await politicaDeCitas(en).catch(() => "") : "";
   const dra = draDe(cita);
+  /* con la ventana abierta la liga va de una vez; con la plantilla no
+     cabe, y sale en cuanto conteste */
+  let porPagar = "";
+  const ligaSuya = async () => {
+    if (pagado || !cita.id) return "";
+    try {
+      const { cobroPendiente, enDinero } = await import("./cobro.mjs");
+      const c = await cobroPendiente(cita);
+      if (!c?.liga) return "";
+      return en
+        ? `\n\nTo secure your spot, pay ${enDinero(c.monto, c.moneda)} here:\n${c.liga}`
+        : `\n\nPara dejarla fija, tu pago de ${enDinero(c.monto, c.moneda)} es aquí:\n${c.liga}`;
+    } catch (e) { console.error("Liga en la confirmación:", e.message); return ""; }
+  };
   const texto = textoParaPaciente({ nombre: cita.nombre, cuando, pagado, monto, moneda, en, dra }) +
     (politica ? `\n\n${politica}` : "");
 
   try {
     const chat = await leerChat(destino);
     if (ventanaAbierta(chat)) {
-      await enviarTexto(destino, texto);
-      chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+      porPagar = await ligaSuya();
+      await enviarTexto(destino, texto + porPagar);
+      chat.mensajes.push({ de: "isabella", texto: texto + porPagar, ts: Date.now() });
       if (!chat.nombre && cita.nombre) chat.nombre = cita.nombre;
       await guardarChat(chat);
-      await copiaEnSuBase(destino, chat.nombre, "saliente", texto, cita.paciente_id, "sistema");
+      await copiaEnSuBase(destino, chat.nombre, "saliente", texto + porPagar, cita.paciente_id, "sistema");
       return "texto";
     }
   } catch (e) {
@@ -207,8 +222,17 @@ export async function confirmaAlPaciente(cita, { pagado = false, monto = null, m
    no salir —ventana cerrada, plantilla que no pega—; el correo no
    depende de nada de eso, y al paciente le queda algo que puede volver
    a abrir el día de su cita para ver la dirección. */
+export async function correoDe(cita) {
+  const suyo = String(cita?.email || "").trim();
+  if (suyo || !cita?.paciente_id) return suyo;
+  try {
+    const [p] = await agenda.sbGet("pacientes_v2", `id=eq.${cita.paciente_id}&select=correo&limit=1`);
+    return String(p?.correo || "").trim();
+  } catch { return ""; }
+}
+
 export async function correoAlPaciente(cita, opciones = {}) {
-  const para = String(cita?.email || "").trim();
+  const para = await correoDe(cita);
   if (!para || !para.includes("@")) return false;
   try {
     let en = false;

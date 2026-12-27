@@ -885,7 +885,8 @@ async function corre(nombre, a, quien, ctx) {
         fecha: a.fecha || vieja.fecha,
         hora: a.hora || vieja.hora,
         estado: "confirmada",
-        movida_en: new Date().toISOString(),
+        /* cambio de dia: los recordatorios vuelven a contar */
+        recordatorio_48_en: null, recordatorio_24_en: null, aviso_sin_confirmar_en: null,
         notas: [vieja.notas, a.motivo].filter(Boolean).join(" · ") || null,
       });
       return {
@@ -961,7 +962,7 @@ async function corre(nombre, a, quien, ctx) {
         confirmada: { estado: "confirmada", confirmada_en: ahora, confirmada_por: "doctora" },
         llego: { llego_en: ahora },
         cerrada: { cerrada_en: ahora, estado: "completada" },
-        no_vino: { estado: "no_asistio", falto_en: ahora },
+        no_vino: { estado: "no_asistio" },
       }[a.estado];
       if (!campos) return "Ese estado no existe.";
       const c = await sbPatch("citas_v2", `id=eq.${a.cita_id}`, campos);

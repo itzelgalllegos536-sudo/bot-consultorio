@@ -49,27 +49,36 @@ export async function sbGet(tabla, consulta = "") {
   return r.json();
 }
 
-export async function sbPost(tabla, cuerpo) {
-  const r = await fetch(`${SB_URL}/rest/v1/${tabla}`, {
-    method: "POST",
-    headers: cabeceras({ Prefer: "return=representation" }),
-    body: JSON.stringify(cuerpo),
-  });
-  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
-  const filas = await r.json();
-  return Array.isArray(filas) ? filas[0] : filas;
+/* Una columna que no existe tumbaba el renglon COMPLETO: por mandar
+   tipo_id las citas entraban sin duracion ni cobro, y mover una cita
+   fallaba siempre por movida_en. Ahora se quita nada mas esa columna,
+   se deja dicho en el registro, y lo demas se guarda. */
+async function escribe(metodo, tabla, consulta, cuerpo) {
+  let va = cuerpo;
+  for (let vuelta = 0; ; vuelta++) {
+    const r = await fetch(`${SB_URL}/rest/v1/${tabla}${consulta ? "?" + consulta : ""}`, {
+      method: metodo,
+      headers: cabeceras({ Prefer: "return=representation" }),
+      body: JSON.stringify(va),
+    });
+    if (r.ok) {
+      const filas = await r.json();
+      return Array.isArray(filas) ? filas[0] : filas;
+    }
+    const error = await r.text();
+    const falta = error.match(/Could not find the '([^']+)' column/)?.[1];
+    if (falta && vuelta < 8 && va && !Array.isArray(va) && falta in va && Object.keys(va).length > 1) {
+      console.error(`${tabla} no tiene la columna ${falta}: se guarda sin ella`);
+      const { [falta]: _, ...resto } = va;
+      va = resto;
+      continue;
+    }
+    throw new Error(`${tabla}: ${error}`);
+  }
 }
 
-export async function sbPatch(tabla, consulta, cuerpo) {
-  const r = await fetch(`${SB_URL}/rest/v1/${tabla}?${consulta}`, {
-    method: "PATCH",
-    headers: cabeceras({ Prefer: "return=representation" }),
-    body: JSON.stringify(cuerpo),
-  });
-  if (!r.ok) throw new Error(`${tabla}: ${await r.text()}`);
-  const filas = await r.json();
-  return Array.isArray(filas) ? filas[0] : filas;
-}
+export const sbPost = (tabla, cuerpo) => escribe("POST", tabla, "", cuerpo);
+export const sbPatch = (tabla, consulta, cuerpo) => escribe("PATCH", tabla, consulta, cuerpo);
 
 export async function sbDelete(tabla, consulta) {
   const r = await fetch(`${SB_URL}/rest/v1/${tabla}?${consulta}`, {
@@ -607,6 +616,8 @@ export async function apartar({
      dio opciones por WhatsApp, porque son dos conversaciones
      distintas y se atienden distinto. Antes todo decia WhatsApp. */
   origen = "pagina",
+  en = false,
+  motivo = "",
 }) {
   const { reglas } = await cargar();
   /* Se normaliza ANTES de usarla: mas abajo se guarda tal cual en
@@ -620,7 +631,7 @@ export async function apartar({
   if (tipoId) {
     try {
       const { tiposDeCita } = await import("./tipos.mjs");
-      tipo = (await tiposDeCita(false)).find((x) => String(x.clave) === String(tipoId)) || null;
+      tipo = (await tiposDeCita(en)).find((x) => String(x.clave) === String(tipoId)) || null;
     } catch (e) {
       console.error("No pude leer el tipo", tipoId, "-", e.message);
     }
@@ -640,7 +651,8 @@ export async function apartar({
     e.ocupado = true;
     throw e;
   }
-  const pagaAnticipo = conocido ? Boolean(reglas.pago_conocidos) : true;
+  /* Todos pagan, tambien los que ya vienen: lo que cambia es cuanto. */
+  const pagaAnticipo = true;
 
   /* El monto sale del mismo tipo que usa la pagina: asi el anticipo
      de WhatsApp y el de la pagina son el mismo numero. */
@@ -698,7 +710,6 @@ export async function apartar({
     paciente_id: pacienteId,
     fecha, hora,
     tratamiento: tratamiento || "Por definir",
-    ...(tipoId ? { tipo_id: String(tipoId) } : {}),
     estado: "pendiente",
     duracion_min: duracion,
     doctora,
@@ -715,9 +726,10 @@ export async function apartar({
        paciente "apartaste y no pagaste $0", y la liga de cobro
        saldria por cero. */
     ...(pagaAnticipo && montoAnticipo > 0
-        ? { pago_monto: montoAnticipo, pago_estado: "por_enviar" }
+        ? { pago_monto: montoAnticipo, pago_moneda: monedaAnticipo, pago_estado: "por_enviar" }
         : {}),
-    notas: origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas",
+    notas: (origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas") +
+      (motivo ? `\nMotivo: ${String(motivo).slice(0, 300)}` : ""),
   };
   let cita;
   try {

@@ -40,10 +40,35 @@ export async function config_(clave, siNoEsta) {
    Los tipos viven en agenda_tipos_v2 (nombre y duración). El precio
    vive en config_v2, para que se pueda mover sin tocar código. */
 const TIPOS_DE_RESPALDO = [
-  { clave: "valoracion", nombre: "Consulta y valoración", nombre_en: "Check-up and consultation", duracion_min: 45, precio_key: "precio_consulta", precio_def: 300 },
-  { clave: "primera", nombre: "Paquete de primera visita", nombre_en: "First visit package", duracion_min: 60, precio_key: "precio_primera", precio_def: 950 },
-  { clave: "virtual", nombre: "Consulta virtual (15 min)", nombre_en: "Virtual consultation (15 min)", duracion_min: 15, precio_key: "precio_virtual", precio_def: 200 },
+  { clave: "valoracion", clase: "primera", nombre: "Valoración (primera vez)", nombre_en: "First visit consultation", duracion_min: 45, precio: 300 },
+  { clave: "revision", clase: "seguimiento", nombre: "Consulta de revisión", nombre_en: "Follow-up visit", duracion_min: 45, precio: 200 },
+  { clave: "limpieza", clase: "limpieza", nombre: "Limpieza", nombre_en: "Dental cleaning", duracion_min: 60, precio: 599 },
 ];
+
+/* ── POR AHORA SOLO HAY TRES CITAS ────────────────────────────────
+   Primera vez, seguimiento y la limpieza en promocion. Decision de la
+   doctora (dic 2026): no se avanza con otras hasta que estas queden.
+   El precio y la duracion siguen saliendo de su base; aqui solo se
+   decide cual es cual. */
+export function claseDe(nombre) {
+  const n = String(nombre || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (!n || /especialista|specialist|virtual|prueba|paquete|package|profunda|deep/.test(n)) return null;
+  if (/limpieza|profilaxis|cleaning/.test(n)) return "limpieza";
+  if (/valoracion|primera (vez|visita)|diagnostico|first|check-?up/.test(n)) return "primera";
+  if (/revision|seguimiento|control|follow/.test(n)) return "seguimiento";
+  if (/consult/.test(n)) return "primera";
+  return null;
+}
+
+function lasTres(lista, en, cambio) {
+  return TIPOS_DE_RESPALDO.map((r) => {
+    const suya = lista.find((t) => claseDe(t.nombre) === r.clase && t.precio > 0);
+    if (suya) return { ...suya, clase: r.clase };
+    const precio = en ? enDolares(r.precio, cambio) : r.precio;
+    return { ...r, precio, anticipo: precio, anticipo_pct: 100, franja: null,
+             moneda: en ? "USD" : "MXN", descripcion: "", etiqueta: "", liga: null };
+  });
+}
 
 /* ── la política de cambios y faltas ──────────────────────────────
    Vivía escrita en la página y en ningún otro lado: ni los correos ni
@@ -143,7 +168,8 @@ export async function tiposDeCita(en = false) {
       const sale = publicos.length
         ? publicos.includes(nom.toLowerCase())
         : porDefecto(nom);
-      if (!sale) continue;
+      /* las tres pasan aunque falten en tipos_publicos */
+      if (!sale && !claseDe(nom)) continue;
       const delCat = cat[t.catalogo_id] || null;
       /* El catálogo trae el precio NORMAL. Una promoción es temporal
          y no vive ahí: va en precio_promo del tipo de cita y gana
@@ -230,21 +256,8 @@ export async function tiposDeCita(en = false) {
         liga: liga || null,
       });
     }
-    return out;
+    return lasTres(out, en, cambio);
   }
 
-  const out = [];
-  for (const t of TIPOS_DE_RESPALDO) {
-    const precio = r2(await config_(t.precio_key, t.precio_def));
-    out.push({
-      clave: t.clave,
-      nombre: t.nombre,
-      nombre_en: t.nombre_en,
-      duracion_min: t.duracion_min,
-      franja: null,
-      precio,
-      anticipo: r2((precio * pct) / 100),
-    });
-  }
-  return out;
+  return lasTres([], en, cambio);
 }

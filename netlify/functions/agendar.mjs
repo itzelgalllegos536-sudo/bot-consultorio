@@ -21,6 +21,7 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { ligaDeClip } from "./lib/clip.mjs";
+import { buscaTipo, esDeAlta } from "./lib/cobro.mjs";
 import {
   confirmaAlPaciente,
   correoAlPaciente,
@@ -181,7 +182,7 @@ export default async (req) => {
       }
       const en = a.en === true || a.en === "true";
       const tipos = await tiposDeCita(en);
-      const t = tipos.find((x) => x.clave === String(c.tipo_id)) || null;
+      const t = tipos.find((x) => x.nombre === c.tratamiento || x.nombre_en === c.tratamiento) || null;
       return json({
         cita_id: c.id,
         cuando: `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`,
@@ -254,10 +255,13 @@ export default async (req) => {
 
       const en = a.en === true || a.en === "true";
       const tipos = await tiposDeCita(en);
-      const t = tipos.find((x) => x.clave === String(a.tipo)) || tipos[0] || null;
-      const duracion = Number(a.duracion) || t?.duracion_min || 60;
-
       const yo = await quienEs(telefono);
+      /* primera vez o seguimiento lo decide su expediente, no el boton */
+      const t = (await buscaTipo({
+        id: a.tipo || tipos[0]?.clave, en,
+        deAlta: yo.incierto ? null : await esDeAlta(yo.paciente_id),
+      })) || tipos[0] || null;
+      const duracion = t?.duracion_min || Number(a.duracion) || 60;
 
       /* ── el expediente ────────────────────────────────────
          Quien mete su propia cita desde la pagina no tenia expediente:
@@ -319,6 +323,8 @@ export default async (req) => {
           pacienteId,
           tratamiento: t?.nombre || a.motivo || "Por definir",
           tipoId: t?.clave || null,
+          en,
+          motivo: a.motivo || "",
           conocido: yo.conocido,
         });
       } catch (e) {
@@ -337,7 +343,11 @@ export default async (req) => {
          ir al dentista. Si no lo contestaron, no pasa nada. */
       const extra = {};
       if (a.motivo) extra.notas = String(a.motivo).slice(0, 400);
-      if (a.email) extra.email = String(a.email).slice(0, 120);
+      /* el correo vive en el expediente: citas_v2 no tiene esa columna, y
+         mandarlo aqui tiraba el guardado completo del cobro */
+      if (a.email && yo.paciente_id)
+        await agenda.sbPatch("pacientes_v2", `id=eq.${yo.paciente_id}&correo=is.null`, { correo: String(a.email).slice(0, 120) })
+          .catch((e) => console.error("No pude guardar el correo:", e.message));
       /* La aseguranza solo la pregunta la página en inglés: son los que
          cruzan de San Diego con PPO. Se pega a las notas en vez de
          inventar una columna, para que ella la vea al abrir la cita y
@@ -373,6 +383,7 @@ export default async (req) => {
         if (r.pagaAnticipo) {
           d.pago_requerido = true;
           d.pago_monto = anticipo;
+          d.pago_moneda = t?.moneda || "MXN";
           d.pago_estado = liga ? "pendiente" : "por_enviar";
           if (liga) d.pago_liga = liga;
           if (pagoRef) d.pago_ref = pagoRef;

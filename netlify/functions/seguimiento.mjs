@@ -22,7 +22,7 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { listarChats, guardarChat } from "./lib/comun.mjs";
-import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
+import { avisaALaDoctora, correoDe } from "./lib/avisos-cita.mjs";
 import { mandaCorreo } from "./lib/correos.mjs";
 
 export const config = { schedule: "*/15 * * * *" };
@@ -53,7 +53,8 @@ async function sinPagar() {
          recibia su recordatorio de pago. Lo que define a una cita por
          cobrar es el pago, no la etiqueta. */
       "pago_requerido=is.true&pago_estado=in.(pendiente,por_enviar)&estado=neq.cancelada" +
-        "&select=id,nombre,telefono,email,fecha,hora,tratamiento,pago_monto,pago_moneda,pago_liga,created_at,aviso_pago_en"
+        "&fecha=gte." + agenda.hoyISO() +
+        "&select=id,paciente_id,nombre,telefono,fecha,hora,tratamiento,pago_monto,pago_moneda,pago_liga,created_at,confirmada_en,aviso_pago_en"
     );
   } catch (e) {
     console.error("No pude leer las citas sin pagar:", e.message);
@@ -64,6 +65,8 @@ async function sinPagar() {
   for (const c of citas) {
     const naci0 = Date.parse(c.created_at || "") || 0;
     if (!naci0 || Date.now() - naci0 < ANTES_DE_INSISTIR) continue;
+    /* acaba de confirmar y ahi se le dio la liga: que alcance a pagar */
+    if (Date.now() - (Date.parse(c.confirmada_en || "") || 0) < 3 * HORA) continue;
     if (c.aviso_pago_en) continue;              // ya se le insistió
 
     const cuando = `${agenda.fechaEnPalabras(c.fecha)} a las ${agenda.horaEnPalabras(c.hora)}`;
@@ -71,7 +74,7 @@ async function sinPagar() {
 
     /* al paciente, por correo: es el único canal que sí tenemos */
     let porCorreo = false;
-    const para = String(c.email || "").trim();
+    const para = await correoDe(c);
     if (para.includes("@") && c.pago_liga) {
       try {
         await mandaCorreo({
@@ -124,7 +127,7 @@ async function apartadosVencidos() {
       "citas_v2",
       `apartada_hasta=not.is.null&apartada_hasta=lt.${corte}` +
         "&pago_estado=in.(pendiente,por_enviar)&estado=neq.cancelada" +
-        "&select=id,nombre,telefono,email,fecha,hora,tratamiento,pago_monto,pago_moneda"
+        "&select=id,paciente_id,nombre,telefono,fecha,hora,tratamiento,pago_monto,pago_moneda"
     );
   } catch (e) {
     console.error("No pude leer los apartados vencidos:", e.message);
@@ -154,7 +157,7 @@ async function apartadosVencidos() {
 
     /* Al paciente, por correo, sin regaño: se le dice que su horario
        se liberó y que puede volver a agendar. */
-    const para = String(c.email || "").trim();
+    const para = await correoDe(c);
     if (para.includes("@")) {
       try {
         await mandaCorreo({

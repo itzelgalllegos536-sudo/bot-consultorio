@@ -2,10 +2,17 @@
    de verdad usa el bot: select, eq, is, ilike, not.is, gte, lte,
    order, limit. No es completo: es lo que el codigo pide, que se
    saco corriendo el webhook y apuntando a donde salia. */
+import { readFileSync } from "node:fs";
+const ESQ = JSON.parse(readFileSync(new URL("./esquema/columnas.json", import.meta.url), "utf8"));
+/* las tablas con esquema comprobado rechazan lo que no existe, como
+   Supabase de verdad */
+const REALES = ["citas_v2", "mensajes_v2"];
+
 export function creaBase(semilla = {}) {
   const tablas = new Map(Object.entries(JSON.parse(JSON.stringify(semilla))));
   const dame = (t) => { if (!tablas.has(t)) tablas.set(t, []); return tablas.get(t); };
   let siguienteId = 1000;
+  const rechazos = [];
 
   const cumple = (fila, campo, cond) => {
     const [op, ...resto] = String(cond).split(".");
@@ -30,13 +37,22 @@ export function creaBase(semilla = {}) {
   };
 
   return {
-    tablas,
+    tablas, rechazos,
     async responde(url, opciones = {}) {
       const u = new URL(url);
       const tabla = u.pathname.split("/rest/v1/")[1]?.split("?")[0];
       if (!tabla) return new Response("[]", { status: 200 });
       const metodo = (opciones.method || "GET").toUpperCase();
       const filas = dame(tabla);
+      if (REALES.includes(tabla)) {
+        const hay = ESQ[tabla].columnas;
+        const cuerpo = ["POST", "PATCH"].includes(metodo) ? JSON.parse(opciones.body || "{}") : {};
+        const mala = Object.keys(Array.isArray(cuerpo) ? cuerpo[0] || {} : cuerpo).find((k) => !hay.includes(k));
+        if (mala) { rechazos.push(`${tabla}.${mala}`); return new Response(JSON.stringify({ code: "PGRST204", message: `Could not find the '${mala}' column of '${tabla}' in the schema cache` }), { status: 400 }); }
+        const sel = (u.searchParams.get("select") || "*").split(",").filter((c) => c !== "*");
+        const malaS = [...sel, ...[...u.searchParams.keys()].filter((k) => !["select","order","limit","offset"].includes(k))].find((k) => !hay.includes(k));
+        if (malaS) { rechazos.push(`${tabla}.${malaS}`); return new Response(JSON.stringify({ code: "42703", message: `column ${tabla}.${malaS} does not exist` }), { status: 400 }); }
+      }
 
       if (metodo === "POST") {
         const cuerpo = JSON.parse(opciones.body || "{}");
