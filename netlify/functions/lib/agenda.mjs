@@ -611,7 +611,30 @@ export async function apartar({
   const { reglas } = await cargar();
   /* Se normaliza ANTES de usarla: mas abajo se guarda tal cual en
      duracion_min, y sin esto la cita se apartaba con duracion nula. */
+  const duracionPedida = duracion;
   duracion = Number(duracion) || Number(reglas.duracion_default_min) || 120;
+
+  /* El tipo de cita, que es donde vive la verdad: su duracion, su
+     anticipo y su liga fija si la hay. */
+  let tipo = null;
+  if (tipoId) {
+    try {
+      const { tiposDeCita } = await import("./tipos.mjs");
+      tipo = (await tiposDeCita(false)).find((x) => String(x.clave) === String(tipoId)) || null;
+    } catch (e) {
+      console.error("No pude leer el tipo", tipoId, "-", e.message);
+    }
+  }
+  /* Una limpieza son 60 minutos, no los 120 de default. Isabella
+     decia "dura unas 2 horas" porque su herramienta le dice que
+     cualquier tratamiento son 120: el tipo manda sobre eso, salvo
+     que a ella le hayan pedido otra duracion a proposito. */
+  if (tipo?.duracion_min && !Number(duracionPedida)) {
+    duracion = Number(tipo.duracion_min) || duracion;
+  }
+
+  /* el hueco se comprueba ya con la duracion buena: con la de
+     default se apartaban dos horas para algo de una */
   if (!(await sigueLibre({ fecha, hora, duracion, doctora }))) {
     const e = new Error("Ese horario ya se ocupó");
     e.ocupado = true;
@@ -619,18 +642,12 @@ export async function apartar({
   }
   const pagaAnticipo = conocido ? Boolean(reglas.pago_conocidos) : true;
 
-  /* El monto sale del tipo de cita, de la misma lista viva que usa
-     la pagina: asi el anticipo de WhatsApp y el de la pagina son el
-     mismo numero y no hay dos verdades. */
-  let montoAnticipo = 0;
-  if (pagaAnticipo && tipoId) {
-    try {
-      const { tiposDeCita } = await import("./tipos.mjs");
-      const t = (await tiposDeCita(false)).find((x) => String(x.clave) === String(tipoId));
-      montoAnticipo = Math.round((Number(t?.anticipo) || 0) * 100) / 100;
-    } catch (e) {
-      console.error("No pude sacar el anticipo del tipo", tipoId, "-", e.message);
-    }
+  /* El monto sale del mismo tipo que usa la pagina: asi el anticipo
+     de WhatsApp y el de la pagina son el mismo numero. */
+  let montoAnticipo = 0, monedaAnticipo = "MXN", ligaPago = null, refPago = null;
+  if (pagaAnticipo && tipo) {
+    montoAnticipo = Math.round((Number(tipo.anticipo) || 0) * 100) / 100;
+    monedaAnticipo = tipo.moneda || "MXN";
   }
 
   /* ── SI AGENDAN, SE LES ABRE EXPEDIENTE ───────────────────────
@@ -714,7 +731,48 @@ export async function apartar({
       notas: origen === "whatsapp" ? "Apartada por WhatsApp con Isabella" : "Apartada desde la pagina de citas",
     });
   }
-  return { cita, pagaAnticipo, aprobar: Boolean(reglas.aprobar_antes) };
+  /* ── LA LIGA DE PAGO ──────────────────────────────────────
+     Solo la creaba la pagina de citas. Las de WhatsApp quedaban con
+     pago_requerido y sin liga: Isabella le decia a la persona "la
+     doctora te manda la liga de pago" y nadie se la mandaba nunca.
+
+     Primero la liga fija que ella dejo puesta para ese tipo; la de
+     la API solo si no hay, porque esa trae la cita adentro y cuando
+     Clip avise del pago se sabe de quien fue. */
+  const unaCita = Array.isArray(cita) ? cita[0] : cita;
+  if (pagaAnticipo && montoAnticipo > 0 && unaCita?.id) {
+    ligaPago = tipo?.liga || null;
+    if (!ligaPago) {
+      try {
+        const { ligaDeClip } = await import("./clip.mjs");
+        const hecha = await ligaDeClip({
+          monto: montoAnticipo,
+          moneda: monedaAnticipo,
+          concepto: `${tipo?.nombre || "Cita"} · ${nombre}`.slice(0, 250),
+          citaId: unaCita.id,
+        });
+        ligaPago = hecha?.url || null;
+        refPago = hecha?.id || null;
+      } catch (e) {
+        console.error("No pude hacer la liga de pago:", e.message);
+      }
+    }
+    if (ligaPago) {
+      try {
+        await sbPatch("citas_v2", `id=eq.${unaCita.id}`, {
+          pago_liga: ligaPago, pago_estado: "pendiente",
+          ...(refPago ? { pago_ref: refPago } : {}),
+        });
+      } catch (e) {
+        console.error("No pude guardar la liga en la cita:", e.message);
+      }
+    }
+  }
+
+  return {
+    cita, pagaAnticipo, aprobar: Boolean(reglas.aprobar_antes),
+    anticipo: montoAnticipo, moneda: monedaAnticipo, liga: ligaPago,
+  };
 }
 
 /** Citas que les toca recordatorio o que ya se pasaron del límite */

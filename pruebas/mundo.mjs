@@ -44,6 +44,14 @@ export function montaMundo({ semilla = {}, guion = [] } = {}) {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
 
+    /* Clip, el de las ligas de pago */
+    if (u.includes("payclip.com")) {
+      return new Response(JSON.stringify({
+        payment_request_id: "clip-" + Math.random().toString(36).slice(2, 8),
+        payment_request_url: "https://pay.clip.mx/abc123",
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+
     if (u.includes("supabase.co")) return base.responde(u, opciones);
     return new Response("{}", { status: 200 });
   };
@@ -76,5 +84,6 @@ export function entorno() {
     SB_URL: "https://falso.supabase.co", SB_KEY: "falsa",
     WA_PHONE_ID: "000", WA_TOKEN: "falso",
     ANTHROPIC_API_KEY: "falsa", DOCTORA_WA: "5216647639146",
+    CLIP_API_KEY: "falsa",
   });
 }

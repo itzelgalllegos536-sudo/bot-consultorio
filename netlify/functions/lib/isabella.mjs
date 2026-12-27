@@ -72,7 +72,7 @@ const TOOLS = [
       properties: {
         duracion_min: {
           type: "number",
-          description: "Cuánto va a durar, en minutos. Una revisión de primera vez son 45. Cualquier tratamiento son 120, no 60: el tiempo incluye consentimiento, acomodar, cobrar y limpiar. Una cirugía con especialista son 180. Si el tratamiento viene en la lista de tipos, usa la duración de ahí. Si no sabes, déjalo vacío. Nunca pongas menos para que algo quepa.",
+          description: "Cuánto va a durar, en minutos. SI EL TRATAMIENTO VIENE EN LA LISTA DE TIPOS, DÉJALO VACÍO: la duración sale de ahí sola y es la buena. Sólo lo llenas para algo que no está en la lista: una revisión de primera vez son 45, un tratamiento 120 —el tiempo incluye consentimiento, acomodar, cobrar y limpiar— y una cirugía con especialista 180. Nunca pongas menos para que algo quepa, y nunca le digas a la paciente cuánto dura: eso es cosa de la agenda.",
         },
         franja: {
           type: "string",
@@ -91,7 +91,7 @@ const TOOLS = [
       properties: {
         fecha: { type: "string", description: "Tal como te la dio horarios_disponibles (2026-12-15)" },
         hora: { type: "string", description: "Tal como te la dio horarios_disponibles (13:00)" },
-        duracion_min: { type: "number", description: "Minutos. Déjalo vacío si no lo sabes: se usan los 120 de la doctora." },
+        duracion_min: { type: "number", description: "Minutos. DÉJALO VACÍO si pusiste el tipo: la duración sale del tipo, que es la buena. Sólo para algo que no esté en la lista." },
         nombre: { type: "string", description: "Nombre completo de la persona" },
         motivo: { type: "string", description: "Para qué viene, en pocas palabras" },
         tipo: {
@@ -221,7 +221,7 @@ async function ejecutar(nombre, args, chat, avisos) {
         } catch (e) { console.error("No pude resolver el tipo", args.tipo, "-", e.message); }
       }
 
-      const { cita, pagaAnticipo, aprobar } = await agenda.apartar({
+      const { cita, pagaAnticipo, aprobar, anticipo, moneda, liga } = await agenda.apartar({
         tipoId,
         origen: "whatsapp",
         fecha: args.fecha,
@@ -243,14 +243,23 @@ async function ejecutar(nombre, args, chat, avisos) {
             ? ` · falta anticipo de $${Number(cita.pago_monto).toLocaleString("es-MX")}`
             : " · falta anticipo") : ""}. Falta que la apruebes.`,
       });
+      const dinero = anticipo
+        ? `$${Number(anticipo).toLocaleString("es-MX")} ${moneda || "MXN"}` : null;
       return JSON.stringify({
         apartada: true,
         cuando: `${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}`,
+        duracion_min: cita.duracion_min,
         paga_anticipo: pagaAnticipo,
+        anticipo: dinero,
+        liga_de_pago: liga || null,
         la_doctora_confirma: aprobar,
-        nota: pagaAnticipo
-          ? "Dile que queda apartada mientras la doctora la confirma, y que para dejarla fija se pide el anticipo; la doctora le manda la liga de pago por aquí."
-          : "Dile que queda apartada y que la doctora se la confirma por aquí.",
+        /* La liga se le manda AQUI MISMO. Antes se le prometia que
+           la doctora se la mandaba y nadie se la mandaba nunca. */
+        nota: !pagaAnticipo
+          ? "Dile que queda apartada y que la doctora se la confirma por aquí."
+          : liga
+            ? `Queda apartada. Dale la liga TAL CUAL viene en liga_de_pago, en el mismo mensaje, y dile que al pagar ${dinero} queda fija. Nada de "la doctora te la manda": la liga ya la tienes.`
+            : `Queda apartada. NO hay liga todavía, así que dile sólo que la doctora se la manda por aquí para dejarla fija. No inventes una liga.`,
       });
     }
   } catch (e) {
