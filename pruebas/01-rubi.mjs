@@ -38,8 +38,8 @@ const chat = await (await import("./blobs-falsos.mjs")).getStore({name:"chats"})
 juzga(chat?.esperando?.pregunta, "quedó anotado el pendiente, con su hora");
 juzga(chat?.pausado === true, "la conversación quedó en pausa");
 const msjs = m.base.tablas.get("mensajes_v2") || [];
-juzga(msjs.some(x => x.direccion === "entrada"), "lo que dijo Rubi se copió a mensajes_v2");
-juzga(msjs.some(x => x.direccion === "salida"), "lo que contestó Isabella también");
+juzga(msjs.some(x => x.direccion === "entrante"), "lo que dijo Rubi se copió a mensajes_v2");
+juzga(msjs.some(x => x.direccion === "saliente"), "lo que contestó Isabella también");
 
 console.log("\n── lo que recibió Rubi ──");
 for (const x of m.aPacientes) console.log(`   "${x.texto}"`);

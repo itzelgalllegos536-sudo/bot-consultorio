@@ -1,0 +1,26 @@
+{
+  "_nota": "Salido del SQL Editor de la doctora. Ver LEEME.md para volver a sacarlo.",
+  "_fecha": "2026-12-26",
+  "mensajes_v2": {
+    "columnas": ["id","telefono","nombre","paciente_id","direccion","cuerpo","autor","leido","twilio_sid","created_at"],
+    "obligatorias": ["telefono","direccion","cuerpo"],
+    "valores": {
+      "direccion": ["entrante","saliente"],
+      "autor": ["paciente","isabella","manual","sistema"]
+    }
+  },
+  "citas_v2": {
+    "columnas": ["id","paciente_id","nombre","telefono","fecha","hora","tratamiento","tipo_id","estado",
+                 "duracion_min","doctora","creada_por","requiere_aprobacion","pago_requerido","notas",
+                 "confirmada_en","limite_confirma","recordatorio_48_en","recordatorio_24_en",
+                 "aviso_sin_confirmar_en","esp_avisado_en","pago_monto","pago_estado"],
+    "obligatorias": ["nombre","fecha","hora"],
+    "valores": {}
+  },
+  "pacientes_v2": {
+    "columnas": ["id","nombre","apellidos","telefono","idioma","origen","notas","created_at",
+                 "compartido_con","clic_en","seguro"],
+    "obligatorias": ["nombre"],
+    "valores": {}
+  }
+}

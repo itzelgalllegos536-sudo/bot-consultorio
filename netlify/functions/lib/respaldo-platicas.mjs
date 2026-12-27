@@ -44,22 +44,26 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
       if (metidos >= limite) return { parcial: true, metidos, repetidos, fallados, sinFecha, platicas };
       const cuerpo = String(m?.texto || "").trim();
       if (!cuerpo) continue;
-      const direccion = m.de === "paciente" ? "entrada" : "salida";
+      /* 'entrante'/'saliente' son los unicos dos valores que la
+         tabla acepta; 'entrada'/'salida' los rechazaba. */
+      const direccion = m.de === "paciente" ? "entrante" : "saliente";
       const llave = `${direccion}|${cuerpo}`;
       if (previos.has(llave)) { repetidos++; continue; }
       /* SOLO las columnas que mensajes_v2 tiene de verdad. Iba
          'origen', que no existe: PostgREST rechazaba cada insert
          ("Could not find the 'origen' column") y no se copiaba nada.
-         Estas seis son las que el portal lee de la tabla, o sea las
-         unicas de las que hay evidencia de que existen. 'autor' no
-         entra: el portal lo lee pero nunca lo escribe, asi que lo
-         mas probable es que tampoco este. */
+         Los nombres y los valores salen de pruebas/esquema/
+         columnas.json, que es el esquema de verdad. 'autor' si
+         existe y marca quien escribio: la doctora entra como
+         'manual', que es lo que la tabla permite. */
       const base = {
         paciente_id: chat.paciente?.id || null,
         telefono: waId,
         nombre: chat.nombre || null,
         direccion,
         cuerpo,
+        autor: m.de === "paciente" ? "paciente"
+             : m.de === "doctora"  ? "manual" : "isabella",
       };
       try {
         /* la fecha de verdad del mensaje, no la de hoy: sin esto la
@@ -84,7 +88,7 @@ export async function respaldaPlaticas({ limite = 4000 } = {}) {
         /* ultimo recurso: lo minimo indispensable. Vale mas el
            mensaje pelon que no tener el mensaje. */
         try {
-          const { nombre, paciente_id, ...pelon } = base;
+          const { nombre, paciente_id, autor, ...pelon } = base;
           await sbPost("mensajes_v2", pelon);
           previos.add(llave);
           metidos++;

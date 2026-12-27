@@ -50,7 +50,7 @@ juzga(/lunes a la 1:30/.test(m.aPacientes.map(x=>x.texto).join("")), "con el dat
 const chat = await getStore({name:"chats"}).get("chat/5216645602556", {type:"json"});
 juzga(chat?.pausado === false, "la pausa se quitó");
 juzga(!chat?.esperando, "el pendiente se cerró");
-juzga((m.base.tablas.get("mensajes_v2")||[]).some(x=>x.direccion==="salida"), "quedó copiado en mensajes_v2");
+juzga((m.base.tablas.get("mensajes_v2")||[]).some(x=>x.direccion==="saliente"), "quedó copiado en mensajes_v2");
 
 console.log("── lo que le llegó a Rubi ──");
 for (const x of m.aPacientes) console.log(`   "${x.texto}"`);

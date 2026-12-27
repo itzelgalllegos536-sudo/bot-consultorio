@@ -34,12 +34,17 @@ async function copiaEnSuBase(waId, nombre, direccion, cuerpo, pacienteId) {
     /* SOLO las columnas que mensajes_v2 tiene. Iba 'origen', que no
        existe, y PostgREST rechazaba cada copia en silencio: el
        espejo llevaba sin guardar nada. */
+    /* Los valores salen del esquema de verdad, no de lo que suene
+       bien: direccion solo acepta 'entrante' o 'saliente', y autor
+       solo 'paciente', 'isabella', 'manual' o 'sistema'. Iba
+       'entrada'/'salida' y la tabla rechazaba cada copia. */
     const fila = {
       paciente_id: pacienteId || null,
       telefono: waId,
       nombre: nombre || null,
-      direccion,
+      direccion: direccion === "entrada" ? "entrante" : "saliente",
       cuerpo: texto,
+      autor: direccion === "entrada" ? "paciente" : "isabella",
     };
     try {
       await agenda.sbPost("mensajes_v2", fila);

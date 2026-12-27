@@ -9,16 +9,9 @@
 import { montaMundo, mensajeDe, entra, entorno } from "./mundo.mjs";
 entorno();
 
-/* Columnas con evidencia, sacadas de nuevo.html del portal */
-const REALES = {
-  mensajes_v2:  ["id","paciente_id","telefono","nombre","direccion","cuerpo","created_at"],
-  pacientes_v2: ["id","nombre","apellidos","telefono","idioma","origen","notas","created_at",
-                 "compartido_con","clic_en","seguro"],
-  citas_v2:     ["id","nombre","telefono","paciente_id","fecha","hora","tratamiento","tipo_id",
-                 "estado","duracion_min","doctora","creada_por","requiere_aprobacion",
-                 "pago_requerido","notas","confirmada_en","limite_confirma","recordatorio_48_en",
-                 "recordatorio_24_en","aviso_sin_confirmar_en","esp_avisado_en","pago_monto","pago_estado"],
-};
+/* El esquema de verdad, sacado del SQL Editor de la doctora.
+   Ver pruebas/esquema/LEEME.md para volver a sacarlo. */
+const { default: ESQUEMA } = await import("./esquema/columnas.json", { with: { type: "json" } });
 
 const vistas = {};   // tabla → Set de columnas que el bot mandó
 const base = { agenda_reglas_v2:[{id:1,hora_ini:"09:00",hora_fin:"18:30",sabado_hora_ini:"08:00",
@@ -44,7 +37,7 @@ globalThis.fetch = async (url, op = {}) => {
     const tabla = u.split("/rest/v1/")[1]?.split("?")[0];
     const cuerpo = JSON.parse(op.body || "{}");
     for (const f of (Array.isArray(cuerpo) ? cuerpo : [cuerpo]))
-      for (const k of Object.keys(f)) (vistas[tabla] = vistas[tabla] || new Set()).add(k);
+      (vistas[tabla] = vistas[tabla] || []).push(f);
   }
   return antes(url, op);
 };
@@ -60,16 +53,41 @@ const { respaldaPlaticas } = await import("../netlify/functions/lib/respaldo-pla
 await respaldaPlaticas();
 
 let mal = 0;
-console.log("── columnas que el bot le manda a cada tabla ──\n");
-for (const [tabla, cols] of Object.entries(vistas)) {
-  const conocidas = REALES[tabla];
-  if (!conocidas) { console.log(`   ${tabla}: sin lista de referencia, no se audita`); continue; }
-  const inventadas = [...cols].filter(c => !conocidas.includes(c));
+console.log("── lo que el bot le manda a cada tabla ──\n");
+for (const [tabla, filas] of Object.entries(vistas)) {
+  const def = ESQUEMA[tabla];
   console.log(`   ${tabla}`);
+  if (!def) { console.log(`      sin esquema guardado, no se audita\n`); continue; }
+
+  const cols = new Set();
+  for (const f of filas) for (const k of Object.keys(f)) cols.add(k);
   console.log(`      manda: ${[...cols].sort().join(", ")}`);
-  if (inventadas.length) { console.log(`      ⚠️  NO EXISTEN: ${inventadas.join(", ")}`); mal += inventadas.length; }
-  else console.log(`      ok · todas existen`);
+
+  /* 1 · columnas que no existen */
+  const inventadas = [...cols].filter(c => !def.columnas.includes(c));
+  if (inventadas.length) { console.log(`      ⚠️  COLUMNAS QUE NO EXISTEN: ${inventadas.join(", ")}`); mal += inventadas.length; }
+
+  /* 2 · valores fuera de lo que la columna acepta */
+  for (const [col, permitidos] of Object.entries(def.valores || {}))
+    for (const f of filas) {
+      if (!(col in f) || f[col] == null) continue;
+      if (!permitidos.includes(f[col])) {
+        console.log(`      ⚠️  ${col} = "${f[col]}" — sólo acepta: ${permitidos.join(", ")}`);
+        mal++;
+      }
+    }
+
+  /* 3 · obligatorias que van vacías */
+  for (const f of filas)
+    for (const req of def.obligatorias || [])
+      if (f[req] === null || f[req] === undefined || f[req] === "") {
+        console.log(`      ⚠️  ${req} va vacía y la tabla no lo permite`);
+        mal++;
+      }
+
+  if (!inventadas.length) console.log(`      ok`);
   console.log();
 }
-console.log(mal ? `   ✗ ${mal} columna(s) inventada(s) — NO SUBIR` : "   ✓ ninguna columna inventada");
+console.log(mal ? `   ✗ ${mal} problema(s) contra el esquema real — NO SUBIR`
+                : "   ✓ todo cuadra con el esquema real");
 process.exit(mal ? 1 : 0);
