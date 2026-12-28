@@ -210,14 +210,15 @@ export const CONSENT_BODIES = {
 <h4>5. Alternativas</h4>
 <p>Puente fijo, prótesis removible, o no reponer el diente, con riesgo de pérdida de hueso y movimiento de los dientes vecinos.</p>
 <h4>6. Limitaciones</h4>
-<p>El tratamiento se realiza por etapas, y <b>el injerto, el aditamento y la corona se incluyen sólo si así lo indica su plan de tratamiento por escrito</b>. La unión del hueso con el implante depende de la salud, los hábitos y los cuidados de cada paciente, por lo que no puede garantizarse. Un implante requiere revisiones y limpiezas periódicas de por vida.</p>
+<p>El tratamiento se realiza por etapas, y <b>el injerto, el aditamento y la corona se incluyen sólo si así lo indica su plan de tratamiento por escrito</b>. La unión del hueso con el implante depende de la salud, los hábitos y los cuidados de cada paciente. Si el implante no se integra, aplica la garantía descrita en este documento, siempre que se cumplan sus condiciones. Un implante requiere revisiones y limpiezas periódicas de por vida.</p>
   <div class="garantia"><b>Garantía.</b> El implante cuenta con una garantía clínica <b>escalonada</b>, siempre que el paciente cumpla las condiciones de seguimiento:
 <br>• <b>0 a 6 meses: 100%</b>, condicionada a haber asistido a la <b>consulta de seguimiento a las 2 semanas</b> y, en pacientes con <b>bruxismo</b>, a haberse realizado la <b>guarda nocturna indicada</b>.
 <br>• <b>6 a 12 meses: 50%.</b>
 <br>• <b>12 a 24 meses: 25%.</b>
 <br>Para mantener la garantía se requiere acudir a <b>revisión y limpieza dental a los 6 meses</b>.
 <br><b>La garantía no aplica</b> ante traumatismos, bruxismo no controlado (sin guarda), higiene deficiente, caries nueva, fractura por morder objetos duros o incumplimiento de indicaciones y citas de control.
-<br>En implantes, la garantía del 100% durante los primeros 6 meses queda condicionada a seguir las indicaciones (no fumar, no consumir alcohol en el periodo indicado, higiene y citas de control).</div>
+<br><b>En implantes</b>, la garantía incluye la falta de integración con el hueso, <b>siempre y cuando el paciente haya seguido las instrucciones de higiene y cuidados</b> (entre ellas no fumar ni consumir alcohol en el periodo indicado) <b>y haya asistido a su cita de seguimiento cuando se le solicitó</b>.
+<br>La cita de retiro de suturas no tiene costo. Las citas de seguimiento sí tienen costo.</div>
   <h4>Revisión postoperatoria y seguimiento</h4>
   <div class="box">Toda consulta de revisión o seguimiento posterior al tratamiento tiene un costo de <b>$200 MXN</b> (menor al de una consulta inicial). Esta revisión es un control clínico para detectar y atender oportunamente cualquier eventualidad, y no representa garantía de un resultado determinado.</div>
   
