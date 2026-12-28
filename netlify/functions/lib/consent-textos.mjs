@@ -56,6 +56,8 @@ export const CONSENT_BODIES = {
 <p>Incrustación, corona u otra restauración indirecta; o no realizar el tratamiento, con riesgo de avance de la caries, dolor, infección y posible pérdida del diente.</p>
 <h4>5. Limitaciones</h4>
 <p>La duración de la resina depende del tamaño de la restauración, la higiene, los hábitos (bruxismo, morder objetos duros) y el seguimiento. No se garantiza una duración indefinida del material. En pacientes con <b>bruxismo</b>, el uso de una <b>guarda nocturna</b> es necesario para prevenir el desgaste prematuro de las resinas.</p>
+  <div class="garantia"><b>Garantía.</b> Esta restauración cuenta con garantía de <b>2 semanas</b> contra desprendimiento o fractura del material: se corrige sin costo.
+<br><b>La garantía no aplica</b> ante traumatismos, fractura por morder objetos duros, bruxismo sin guarda, higiene deficiente o incumplimiento de indicaciones y citas de control.</div>
 
   <h4>Revisión postoperatoria y seguimiento</h4>
   <div class="box">Toda consulta de revisión o seguimiento posterior al tratamiento tiene un costo de <b>$200 MXN</b> (menor al de una consulta inicial). Esta revisión es un control clínico para detectar y atender oportunamente cualquier eventualidad, y no representa garantía de un resultado determinado.</div>
