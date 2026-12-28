@@ -648,7 +648,8 @@ export async function apartar({
   if (tipoId) {
     try {
       const { tiposDeCita, citaDePrueba } = await import("./tipos.mjs");
-      tipo = tipoId === "prueba" ? citaDePrueba() : (await tiposDeCita(en)).find((x) => String(x.clave) === String(tipoId)) || null;
+      tipo = String(tipoId).startsWith("g:") ? await (await import("./grupos.mjs")).tipoDeGrupo(tipoId, en)
+        : tipoId === "prueba" ? citaDePrueba() : (await tiposDeCita(en)).find((x) => String(x.clave) === String(tipoId)) || null;
     } catch (e) {
       console.error("No pude leer el tipo", tipoId, "-", e.message);
     }

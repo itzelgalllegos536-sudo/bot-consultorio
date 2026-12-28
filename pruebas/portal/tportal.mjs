@@ -1,0 +1,64 @@
+/* Isabella del portal, de punta a punta: la funcion de verdad, con una
+   base que rechaza lo mismo que la suya y un modelo con guion. */
+import fs from 'node:fs'; import vm from 'node:vm';
+const A='/home/claude/audit/', F='/home/claude/portal2/netlify/functions/';
+process.env.SUPABASE_SERVICE_ROLE_KEY='llave'; process.env.ANTHROPIC_API_KEY='x'; process.env.URL='https://sitio.test'; process.env.SUPABASE_URL='https://base.test';
+let bien=0,mal=0; const ok=(c,q,d)=>{c?bien++:mal++;console.log(c?'   ok  ':'   MAL ',q,c?'':JSON.stringify(d)?.slice(0,900)||'')};
+const {hoyTJ,masDias}=await import(F+'lib/cerebro.mjs'); const h=hoyTJ(), f=n=>masDias(h,n);
+globalThis.window=globalThis; globalThis.location={href:'https://sitio.test/'};
+const U='11111111-1111-4111-8111-111111111111', id=n=>'22222222-2222-4222-8222-'+String(n).padStart(12,'0');
+window.ESQ=JSON.parse(fs.readFileSync(A+'esquema2.json'));
+window.__SEMILLA={perfiles_v2:[{id:U,rol:'dueña'},{id:id(99),rol:'karina'}],config_v2:[{key:'tipo_cambio',value:'17.5'},{key:'recargo_tipo2',value:'20'},{key:'google_tokens',value:'SECRETO'}],
+ pacientes_v2:[{id:id(1),nombre:'Adriana',apellidos:'González Ruiz',telefono:'6641112233',tipo_paciente:1},{id:id(2),nombre:'John',apellidos:'Smith',tipo_paciente:2,tiene_seguro:true},{id:id(3),nombre:'Adriana',apellidos:'Pérez',tipo_paciente:1}],
+ planes_v2:[{id:id(11),paciente_id:id(1),titulo:'Plan',estado:'activo',moneda:'MXN',es_seguro:false},{id:id(12),paciente_id:id(2),titulo:'Plan',estado:'activo',moneda:'MXN',es_seguro:true}],
+ tratamientos_v2:[{id:id(21),plan_id:id(11),nombre:'Corona',precio:8000,pieza:'26',completado:false},{id:id(22),plan_id:id(12),nombre:'Resina',codigo_cdt:'D2392',precio:1500,completado:true,fecha_terminado:f(-10),reclamo_estado:'por_enviar'}],
+ catalogo_tratamientos:[{id:id(31),nombre:'Resina compuesta',precio:1000,activo:true},{id:id(32),nombre:'Corona',precio:8000,activo:true}],
+ citas_v2:[{id:id(41),paciente_id:id(3),nombre:'Adriana Pérez',fecha:f(3),hora:'10:00:00',duracion_min:120,estado:'confirmada'}],agenda_reglas_v2:[{id:1,duracion_default_min:120}],
+ gastos_fijos_v2:[{id:id(51),concepto:'Renta',monto:300,moneda:'USD',activo:true,frecuencia:'mensual',dia_del_mes:1}],
+ criterios_v2:[{id:id(61),regla:'No doy descuento, ofrezco pagos',porque:'porque mi trabajo vale lo mismo',alcance:'pacientes',estado:'activo',creado_en:'2026-12-01'}],
+ laboratorio_v2:[{id:id(71),paciente_id:id(3),trabajo:'Corona',promete:f(5),enviado_en:f(-2)}],espera_v2:[],cerebro_v2:[],acciones_ia_v2:[],papelera_v2:[],gastos_v2:[],pagos_v2:[],seguros_v2:[],claim_lineas_v2:[]};
+vm.runInThisContext(fs.readFileSync(A+'falso.js','utf8'));
+let guion=[], pedido=[], repite=false;
+const fondo=(await import(F+'asistente-fondo.mjs')).default; let ultimo=null;
+window.FUERA=async(u,o,J)=>{
+  if(u.pathname==='/auth/v1/user'){ const t=o.headers.Authorization; return t.includes('tok-ella')?J({id:U}):t.includes('tok-karina')?J({id:id(99)}):J({},401); }
+  if(u.pathname==='/api/asistente-fondo'){ ultimo={t:o.body,x:o.headers['x-interno']}; if(!window.NOVA) await fondo(new Request(u.href,{method:'POST',body:o.body,headers:o.headers})); return new Response('',{status:202}); }
+  if(u.host==='api.anthropic.com'){ const b=JSON.parse(o.body); pedido.push(b); let g=guion.shift(); if(typeof g==='function') g=g(b); if(g?.status) return J({error:{message:g.error}},g.status); const c=[{type:'thinking',thinking:'',signature:'s'},...(typeof g==='string'?[{type:'text',text:g}]:g)]; return J({content:c,stop_reason:'end_turn',usage:{input_tokens:1000,output_tokens:500}}); }
+  throw new Error('fuera '+u.href); };
+const {createRequire}=await import('node:module'); const req=createRequire(import.meta.url); const as=req(F+'asistente.js').handler;
+const usa=(name,input,i=1)=>[{type:'tool_use',id:'tu'+i+Math.random(),name,input}];
+const pide=async(b,tok='tok-ella')=>{const r=await as({httpMethod:'POST',headers:{authorization:'Bearer '+tok,host:'sitio.test'},body:JSON.stringify(b)});return{s:r.statusCode,...JSON.parse(r.body)}};
+let n=0; const uid=()=>'33333333-3333-4333-8333-'+String(++n).padStart(12,'0');
+const pregunta=async(q,g,x={})=>{guion=g;pedido=[];const t=uid(),r=await pide({pregunta:q,trabajo:t,contexto:{},...x});return {r,f:DB.cerebro_v2.find(c=>c.id===t)};};
+const salio=i=>{const m=pedido[i].messages.at(-1).content; return typeof m==='string'?m:m.map(x=>x.content).join('\n');};
+
+ok((await pide({pregunta:'x'},'tok-malo')).s===401,'sin sesión no entra'); ok((await pide({pregunta:'x'},'tok-karina')).s===401,'con el usuario de Karina tampoco');
+let a=await pregunta('¿Qué sigue con Adriana Gonzalez?',[usa('buscar_paciente',{texto:'adriana gonzalez'}),usa('ver_paciente',{paciente_id:id(1)}),'Le falta la corona del 26.'],{contexto:{seccion:'pacientes',pantalla:'Adriana González\nCorona 26'}});
+ok(a.r.s===202&&a.r.trabajo&&a.f.estado==='listo'&&a.f.respuesta.respuesta==='Le falta la corona del 26.','contesta por la vía larga',a); ok(a.f.de===U,'queda a su nombre');
+const s0=pedido[0]; ok(s0.model==='claude-opus-5-6'&&s0.output_config.effort==='high'&&s0.max_tokens>=16000&&!('temperature' in s0)&&!('tool_choice' in s0),'Opus 5.6 en alto',[s0.model,s0.output_config,s0.max_tokens]);
+const sy=s0.system[0].text; ok(sy.includes('No doy descuento')&&sy.includes(id(61)),'lee sus criterios'); ok(sy.includes(h)&&sy.includes('+20%')&&!sy.includes('15% de trámite')&&!sy.includes('undefined'),'fecha de Tijuana y reglas de hoy',sy.match(/.{60}undefined.{60}/)?.[0]); ok(sy.includes('<pantalla>')&&sy.includes('Corona 26'),'ve la pantalla');
+ok(salio(1).includes('González')&&!salio(1).includes('Pérez","tel')&&salio(1).includes('"encontrados":1'),'encuentra sin acentos y con apellido',salio(1)); ok(pedido[1].messages[1].content[0].type==='thinking','le regresa lo que pensó');
+const g=JSON.parse(DB.config_v2.find(c=>c.key==='ia_gasto').value); ok(Object.values(g)[0].n===3&&Object.values(g)[0].usd>0,'lleva la cuenta',g);
+a=await pregunta('busca resinas',[usa('buscar_en_catalogo',{texto:'resina'}),'ok']); ok(salio(1).includes('"encontrados":1'),'el catálogo busca de verdad',salio(1));
+a=await pregunta('agrega una resina a John',[usa('agregar_tratamiento',{plan_id:id(12),catalogo_id:id(31),nombre:'Resina compuesta',precio:1000,pieza:'14'}),'ok']); ok(DB.tratamientos_v2.at(-1).precio===1200,'le pone el +20%',DB.tratamientos_v2.at(-1)); ok(a.f.respuesta.acciones.length===1&&a.f.respuesta.acciones[0].deshacer,'se puede deshacer');
+const d=await pide({accion:'deshacer',id:a.f.respuesta.acciones[0].id}); ok(d.ok&&!DB.tratamientos_v2.some(t=>t.pieza==='14'),'deshacer',d);
+a=await pregunta('agenda',[usa('crear_cita',{paciente_id:id(1),fecha:f(3),hora:'11:00'}),usa('crear_cita',{paciente_id:id(1),fecha:f(3),hora:'12:00',tratamiento:'Corona'}),'ok']); ok(salio(1).includes('Adriana Pérez a las 10:00'),'no encima citas',salio(1)); ok(DB.citas_v2.at(-1).hora==='12:00'&&DB.citas_v2.at(-1).duracion_min===120,'y aparta dos horas',DB.citas_v2.at(-1));
+a=await pregunta('ya pagué la renta',[usa('marcar_fijo_pagado',{gasto_fijo_id:id(51)}),usa('marcar_fijo_pagado',{gasto_fijo_id:id(51)}),'ok']); ok(DB.gastos_v2.length===1&&DB.gastos_v2[0].tipo_cambio===17.5&&salio(2).includes('ya_estaba'),'la renta no se paga dos veces, con su tipo de cambio',DB.gastos_v2);
+a=await pregunta('del fondo',[usa('usar_fondo_cheques',{monto_usd:200,para:'renta'}),'ok']); ok(DB.pagos_v2.length===1&&salio(1).includes('"ok":true'),'usar el fondo ya no truena',salio(1));
+a=await pregunta('aprende',[usa('aprender',{regla:'A quien falta dos veces se le cobra completo por adelantado',porque:'ya me dejó el sillón vacío',alcance:'todo'}),usa('proponer_criterio',{regla:'x',alcance:'interno'}),'ok']); ok(DB.criterios_v2.at(-2).estado==='activo'&&DB.criterios_v2.at(-1).estado==='propuesta','aprende y propone',DB.criterios_v2);
+a=await pregunta('consulta',[usa('consultar',{tabla:'config_v2',columnas:'key,value'}),usa('consultar',{tabla:'pacientes_v2',columnas:'nombre,portal_token'}),usa('consultar',{tabla:'tratamientos_v2',columnas:'nombre,precio',filtros:[{columna:'precio',es:'gte',valor:'5000'}],orden:'precio.desc'}),'ok']); ok(!JSON.stringify(pedido).includes('SECRETO')&&salio(1).includes('no la puedo leer'),'no lee llaves',salio(1)); ok(salio(2).includes('No existe: portal_token'),'ni accesos de pacientes',salio(2)); ok(salio(3).includes('"renglones":1')&&salio(3).includes('Corona'),'lee lo demás',salio(3));
+a=await pregunta('listas',[usa('hecho_sin_claim',{}),usa('sin_agendar',{}),usa('laboratorio',{accion:'ver'}),usa('laboratorio',{accion:'ya_llego',id:id(71)}),usa('lista_de_espera',{accion:'anotar',paciente_id:id(1),dias:[2]}),'ok']); ok(salio(1).includes('John')&&salio(1).includes(f(-10)),'hecho sin claim',salio(1)); ok(salio(3).includes('llega después de su cita'),'laboratorio',salio(3)); ok(DB.laboratorio_v2[0].recibido_en===h&&DB.espera_v2.length===1,'y los cambia');
+a=await pregunta('semana',[usa('estado_semana',{}),usa('gastos_fijos',{}),'ok']); const w=JSON.parse(salio(1)); ok(new Date(w.semana.desde+'T12:00Z').getUTCDay()===1&&w.semana.desde<=h&&w.semana.hasta>=h,'su semana, de lunes a domingo',w.semana); ok(salio(2).includes('"pagados":1'),'gastos fijos',salio(2));
+a=await pregunta('cae',[{status:529,error:'overloaded'},{status:529,error:'overloaded'},'Con el de respaldo.']); ok(a.f.respuesta.respuesta==='Con el de respaldo.'&&pedido.at(-1).model==='claude-sonnet-5-6','si Opus no contesta, sigue con el de respaldo',pedido.map(p=>p.model));
+a=await pregunta('saldo',[{status:400,error:'Your credit balance is too low'}]); ok(a.f.estado==='fallo'&&/saldo/.test(a.f.respuesta.error)&&pedido.length===1,'sin saldo lo dice',a.f);
+// no se repite ni se deja llamar por fuera
+guion=['otra vez']; pedido=[]; await fondo(new Request('https://sitio.test/api/asistente-fondo',{method:'POST',body:ultimo.t,headers:{'x-interno':ultimo.x}})); ok(!pedido.length,'si Netlify la repite, no lo vuelve a hacer'); await fondo(new Request('https://sitio.test/api/asistente-fondo',{method:'POST',body:JSON.stringify({trabajo:uid(),pregunta:'x'}),headers:{'x-interno':'0'.repeat(64)}})); ok(!pedido.length,'sin firma no hace nada');
+// revision
+const R={resumen:'Día tranquilo.',puntos:[{titulo:'Agenda a Adriana',porque:'Trae $8,000 pendientes',paciente_id:id(1),ir:'agendar'},{titulo:'x',ir:'otra',paciente_id:'<b>'}],criterios:[{regla:'r',alcance:'raro'}],casos:['¿Qué haces si el laboratorio no llega a tiempo?']};
+guion=[usa('ver_paciente',{paciente_id:id(1)}),usa('borrar',{tabla:'pagos_v2',id:id(1)}),'Aquí está:\n'+JSON.stringify(R)]; pedido=[]; const na=DB.acciones_ia_v2.length, t=uid(); await pide({accion:'revision',trabajo:t}); const v=DB.cerebro_v2.find(c=>c.id===t); ok(v.tipo==='revision'&&v.estado==='listo'&&v.respuesta.puntos.length===2&&!v.respuesta.puntos[1].ir&&!v.respuesta.puntos[1].paciente_id,'la revisión queda guardada',v); ok(DB.criterios_v2.at(-1).estado==='caso'&&DB.criterios_v2.at(-2).estado==='propuesta','y propone sin dar por aprendido'); ok(pedido[2].messages.at(-1).content[0].content.includes('solo puedes leer'),'y aunque lo intente no toca nada'); ok(!pedido[0].tools.some(x=>/borrar|registrar|crear|editar|aprender|laboratorio|marcar/.test(x.name)),'solo con herramientas de leer',pedido[0].tools.map(x=>x.name));
+ok(JSON.stringify(pedido[0].messages[0].content).includes('hecho_sin_claim')&&!/\\"error\\"/.test(JSON.stringify(pedido[0].messages[0].content)),'con todos los datos a la mano',JSON.stringify(pedido[0].messages[0].content).match(/.{80}"error".{160}/g));
+const rd=(await import(F+'revision-diaria.mjs')).default; guion=[JSON.stringify({resumen:'ok',puntos:[]})]; const na2=DB.cerebro_v2.length; const rr=await (await rd()).text(); ok(new Date(h+'T12:00Z').getUTCDay()===0?rr==='hoy no':DB.cerebro_v2.length===na2+1,'la de cada mañana (el domingo no)',rr);
+const gn=req(F+'generate-narrativa.js').handler; guion=['Narrativa.']; pedido=[]; ok(JSON.parse((await gn({httpMethod:'POST',headers:{authorization:'Bearer tok-ella'},body:JSON.stringify({contexto:'x'})})).body).narrativa==='Narrativa.'&&pedido[0].model==='claude-opus-5-6','narrativa de ortodoncia');
+a=await pregunta('espe',[usa('actualizar_paciente',{paciente_id:id(3),campos:{tipo_paciente:3}}),usa('crear_plan',{paciente_id:id(3),titulo:'P'}),b=>usa('agregar_tratamiento',{plan_id:DB.planes_v2.at(-1).id,catalogo_id:id(32),nombre:'Corona',precio:8500}),usa('tipos_de_paciente',{accion:'guardar',nombre:'Convenio',precios_de:'siempre'}),'ok']); ok(DB.tratamientos_v2.at(-1).precio===4300&&DB.grupos_v2.at(-1).activo===false,'especialidad: a la mitad y cerrado',[DB.tratamientos_v2.at(-1),DB.grupos_v2]);
+ok(!window.CHOCA&&!window.SOBRAN&&!window.MALCONSULTA&&!window.NOTABLA,'la base no rechazó nada',{c:window.CHOCA,s:window.SOBRAN,m:window.MALCONSULTA,n:window.NOTABLA});
+console.log(`\n   ${bien}/${bien+mal}`); process.exit(mal?1:0);

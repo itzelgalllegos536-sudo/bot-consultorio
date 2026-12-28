@@ -23,6 +23,7 @@ import * as agenda from "./lib/agenda.mjs";
 import { listarChats } from "./lib/comun.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
+import { enLaboratorio } from "./lib/listas.mjs";
 export const config = { schedule: "0 5 * * *" }; // 9 pm Tijuana
 
 const DIA = 24 * 60 * 60 * 1000;
@@ -34,7 +35,7 @@ async function citasQueEntraron(hoy) {
   try {
     return await agenda.sbGet(
       "citas_v2",
-      `created_at=gte.${hoy}T00:00:00&select=nombre,telefono,fecha,hora,tratamiento,pago_estado,pago_monto,pago_moneda&order=created_at.asc`
+      `created_at=gte.${encodeURIComponent(agenda.instanteDe(hoy, "00:00").toISOString())}&select=nombre,telefono,fecha,hora,tratamiento,pago_estado,pago_monto,pago_moneda&order=created_at.asc`
     );
   } catch (e) {
     console.error("No pude leer las citas:", e.message);
@@ -55,7 +56,7 @@ async function citasDeManana(manana) {
   try {
     return await agenda.sbGet(
       "citas_v2",
-      `fecha=eq.${manana}&select=nombre,hora,tratamiento,estado,pago_estado&order=hora.asc`
+      `fecha=eq.${manana}&estado=in.(pendiente,confirmada,completada)&select=nombre,hora,tratamiento,estado,pago_estado&order=hora.asc`
     );
   } catch {
     return [];
@@ -81,7 +82,7 @@ async function conversaciones() {
 
 export async function armaResumen() {
   const hoy = agenda.hoyISO();
-  const manana = new Date(Date.now() + DIA).toISOString().slice(0, 10);
+  const manana = agenda.sumaDias(hoy, 1);
 
   const [entraron, pagos, manianaCitas, { deHoy, pendientes }] = await Promise.all([
     citasQueEntraron(hoy),
@@ -145,6 +146,12 @@ export async function armaResumen() {
   } else {
     partes.push("\n⏰ Mañana no tienes citas.");
   }
+
+  /* ── lo del laboratorio que puede tirar una cita ── */
+  try {
+    const mal = (await enLaboratorio()).filter((x) => x.atrasado || x.noLlega);
+    if (mal.length) partes.push(`\n🧪 Laboratorio:\n${mal.slice(0, 5).map((x) => `· ${x.trabajo}${x.pieza ? " " + x.pieza : ""} de ${x.paciente}: ${x.atrasado ? `debió llegar el ${agenda.fechaEnPalabras(x.promete)}` : `llega el ${agenda.fechaEnPalabras(x.promete)} y su cita es el ${agenda.fechaEnPalabras(x.cita.fecha)}`}`).join("\n")}`);
+  } catch (e) { console.error("Laboratorio:", e.message); }
 
   return partes.join("\n");
 }

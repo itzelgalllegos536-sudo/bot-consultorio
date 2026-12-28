@@ -17,6 +17,8 @@
 import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { destinoWa } from "./lib/telefono.mjs";
 import { sesionDe } from "./lib/sesion.mjs";
+import * as agenda from "./lib/agenda.mjs";
+import { PLANTILLA_CUIDADO, PLANTILLA_SEGUIMIENTO, mandaEsta, textoPlantilla } from "./lib/plantillas.mjs";
 import {
   leerChat, guardarChat, enviarTexto, enviarPlantilla, ventanaAbierta,
 } from "./lib/comun.mjs";
@@ -113,10 +115,41 @@ export default async (req) => {
       chat.esperando = null;
       chat.pausadoEn = Date.now();
       chat.pausadoPor = "doctora";
+      /* de los avisos de seguimiento contesta Isabella: no se pausa */
+      if (b.tema || b.plantilla) {
+        Object.assign(chat, { pausado: false, pausadoEn: null, pausadoPor: null });
+        chat.mensajes[chat.mensajes.length - 1].de = "isabella";
+        if (b.plantilla === "cuidado") chat.cuidado = { que: String(b.tema || "").replace(/^(su|your) /, ""), fecha: b.fecha || agenda.sumaDias(agenda.hoyISO(), -1), ts: Date.now() };
+      }
       chat.actualizado = Date.now();
       await guardarChat(chat);
       await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", texto, chat.paciente?.id, "manual");
       return json({ ok: true, como: "texto" });
+    }
+
+    /* Lo que NO es de una cita (limpieza, ajuste, cómo sigue) lleva su
+       propia plantilla. Antes salía la de "confirma tu cita" con la fecha
+       en blanco: Meta la rebotaba, o peor, el paciente recibía una
+       confirmación de una cita que no existe. */
+    const deCita = String(b.cuando || "").trim() || (Array.isArray(b.parametros) && b.parametros.length);
+    if (!deCita) {
+      const cual = b.plantilla === "cuidado" ? PLANTILLA_CUIDADO : PLANTILLA_SEGUIMIENTO;
+      const tema = String(b.tema || (b.en ? "your dental care" : "su atención dental")).trim();
+      const n = String(b.nombre || "").trim().split(" ")[0] || (b.en ? "there" : "paciente");
+      try {
+        const usada = await mandaEsta(wa, cual, [n, tema], b.en);
+        const dicho = textoPlantilla(b.plantilla, n, tema, b.en);
+        chat.mensajes.push({ de: "isabella", texto: dicho, ts: Date.now() });
+        chat.actualizado = Date.now();
+        if (b.plantilla === "cuidado") chat.cuidado = { que: tema.replace(/^(su|your) /, ""), fecha: b.fecha || agenda.sumaDias(agenda.hoyISO(), -1), ts: Date.now() };
+        await guardarChat(chat);
+        await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", dicho, chat.paciente?.id, "sistema");
+        return json({ ok: true, como: "plantilla", plantilla: usada });
+      } catch (e) {
+        console.error("Plantilla de seguimiento:", e.message);
+        return json({ ok: false, motivo: "ventana_cerrada",
+          error: "Hace más de 24 horas que no te escribe y Meta todavía no tiene aprobada la plantilla para esto. Ábrelo en WhatsApp: el mensaje ya va escrito." }, 409);
+      }
     }
 
     if (PLANTILLA) {

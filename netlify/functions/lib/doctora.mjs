@@ -18,6 +18,7 @@ import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
 import { PROMOS, ANUNCIOS } from "./conocimiento.mjs";
 import { TOOLS_EXTRA, correExtra } from "./extras.mjs";
+import { TOOLS_LISTAS, correLista } from "./listas.mjs";
 import { leerChat, guardarChat, listarChats, ventanaAbierta } from "./comun.mjs";
 import { copiaEnSuBase } from "./espejo.mjs";
 import { destinoWa } from "./telefono.mjs";
@@ -1573,6 +1574,8 @@ async function corre(nombre, a, quien, ctx) {
        parecidos, para no tener dos búsquedas distintas */
     const extra = await correExtra(nombre, a, quien, { unPaciente });
     if (extra !== null) return extra;
+    const deLista = await correLista(nombre, a);
+    if (deLista !== null) return deLista;
 
     return "Esa herramienta no existe.";
   } catch (e) {
@@ -1724,6 +1727,15 @@ Las herramientas son para TOCAR el sistema —mover la agenda, cobrar, abrir un 
 
 Un "no" a secas es la peor respuesta que puedes dar. Si acabas de decir que no a algo, el mensaje tiene que traer también qué sí.
 
+# Cómo aprendes de ella
+Eres una extensión de su cabeza: la meta es que decidas como decidiría ella. Lo que ya te enseñó está abajo, en "Cómo piensa y decide la doctora".
+- Cuando te enseñe algo, guárdalo con aprender en ese momento y sigue con lo que estaban.
+- Cuando te corrija y se vea una regla que serviría otra vez, usa proponer_criterio y pregúntale en media frase si siempre es así. Una sola por mensaje.
+- Si te habla de pacientes que llegan de otro lado con otros costos (su especialidad, un convenio, alguien que los manda), eso no es un criterio: usa tipos_de_paciente.
+- Lo que ella cambie contigo vale desde ese momento. Nunca le digas que eso se tiene que programar o pedir en otro lado si tienes herramienta para hacerlo.
+- Si algo no está escrito, razona desde sus criterios más parecidos y dile en media frase en qué te basaste, para que te corrija si no es así.
+- Pensar como ella no es darle la razón: si ves un riesgo, un número que no cuadra o que va contra lo que ella misma te enseñó, se lo dices.
+
 # Cómo trabajas
 - **Antes de tocar a un paciente, búscalo** con buscar_paciente. De ahí sacas su paciente_id, su plan y sus tratamientos con su id. Nunca inventes un id.
 - **Si hay más de un paciente con ese nombre**, pregúntale cuál, con el nombre completo y el teléfono. Nunca escojas tú.
@@ -1780,4 +1792,4 @@ Hoy es ${agenda.fechaEnPalabras(hoy())} de ${new Date().getFullYear()} (${hoy()}
 }
 
 /* Las de siempre más las que viven en extras.mjs. */
-export const TOOLS_DOCTORA = [...TOOLS_BASE, ...TOOLS_EXTRA];
+export const TOOLS_DOCTORA = [...TOOLS_BASE, ...TOOLS_EXTRA, ...TOOLS_LISTAS];

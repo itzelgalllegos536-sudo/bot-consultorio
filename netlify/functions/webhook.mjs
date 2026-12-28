@@ -17,6 +17,8 @@ import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
 
 import { copiaEnSuBase } from "./lib/espejo.mjs";
+import { aFondo } from "./lib/cerebro.mjs";
+import { senalDeAlarma } from "./lib/alarma.mjs";
 import { cobroPendiente, enDinero } from "./lib/cobro.mjs";
 import { leeFoto, guardaCorte, subeFoto , porQueNoSubio } from "./lib/vision.mjs";
 
@@ -97,11 +99,20 @@ export default async (req, context) => {
   }
 
   // 3) Contestamos 200 a Meta de inmediato y procesamos en segundo plano
+  /* Pensar bien puede tardar mas del minuto que dura esta funcion: se
+     pasa a una de fondo (atiende.mjs). Si no se deja, se atiende aqui
+     mismo como antes, para no dejar a nadie sin respuesta. */
+  const hayMensajes = (body.entry || []).some((e) => (e.changes || []).some((c) => c.value?.messages?.length));
+  if (!hayMensajes) return new Response("OK", { status: 200 });
+  if (process.env.URL && !process.env.SIN_FONDO) {
+    try { await aFondo(req, "/api/atiende", raw); return new Response("OK", { status: 200 }); }
+    catch (e) { console.error("No se pudo pasar a fondo, va aquí:", e.message); }
+  }
   context.waitUntil(procesar(body).catch((e) => console.error("Error procesando", e)));
   return new Response("OK", { status: 200 });
 };
 
-async function procesar(body) {
+export async function procesar(body) {
   for (const entry of body.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
@@ -574,8 +585,20 @@ async function atenderMensaje(msg, nombre) {
     }
   }
 
+  /* ── viene de una extracción o una cirugía y algo anda mal ──
+     No se espera a que el modelo lo piense: se le avisa a ella ya. */
+  const alarma = senalDeAlarma(texto, chat.cuidado);
+  if (alarma && !chat.cuidado.avisado) {
+    chat.cuidado.avisado = Date.now();
+    await avisaADoctora(`🚨 Después de su tratamiento\n${chat.nombre || "+" + waId}\n${chat.cuidado.que} (${agenda.fechaEnPalabras(chat.cuidado.fecha)})\n\n"${String(texto || "").trim().slice(0, 300)}"`).catch(() => {});
+  }
+
   try {
     const { texto: respuesta, avisos, traza, opciones = [], en: enIngles } = await responder(chat);
+    /* Escribió otra cosa mientras se pensaba. Si no se movió nada, esta
+       respuesta se tira y la siguiente contesta todo junto. */
+    const fresco = await leerChat(waId);
+    if (Number(fresco?.ultimoMensajePaciente || 0) > miMensaje && !avisos.length) return;
     for (const a of avisos) {
       // lo que ya quedó resuelto solo (una confirmación de cita) se guarda
       // como visto, para que la bandeja muestre nada más lo que sí hay que atender
@@ -728,6 +751,14 @@ async function atenderMensaje(msg, nombre) {
       ts: Date.now(),
       resuelto: false,
     });
+  }
+  /* si entró algo mientras tanto, no se le pisa */
+  const ahora = await leerChat(waId);
+  if (Number(ahora?.ultimoMensajePaciente || 0) > Number(chat.ultimoMensajePaciente || 0)) {
+    const de = (m) => `${m.ts}|${m.de}|${m.texto}`, ya = new Set(chat.mensajes.map(de));
+    chat.mensajes = [...chat.mensajes, ...ahora.mensajes.filter((m) => !ya.has(de(m)))].sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0));
+    chat.ultimoMensajePaciente = ahora.ultimoMensajePaciente;
+    if (ahora.elegido) chat.elegido = ahora.elegido;
   }
   await guardarChat(chat);
 }

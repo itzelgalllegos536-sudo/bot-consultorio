@@ -27,6 +27,7 @@
 
 import * as agenda from "./lib/agenda.mjs";
 import { avisaALaDoctora } from "./lib/avisos-cita.mjs";
+import { MODELO } from "./lib/cerebro.mjs";
 
 export const config = { schedule: "*/30 * * * *" };
 
@@ -61,8 +62,8 @@ async function revisaClaude() {
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      model: process.env.CLAUDE_MODEL || "claude-sonnet-5-5",
-      max_tokens: 1,
+      model: MODELO,
+      max_tokens: 16, output_config: { effort: "low" },
       messages: [{ role: "user", content: "ok" }],
     }),
   });
@@ -134,6 +135,17 @@ async function revisaCalendario() {
   return true;
 }
 
+/* El respaldo corre solo cada domingo. Si dejo de correr, el dia que se
+   necesite ya es tarde para enterarse. */
+async function revisaRespaldo() {
+  const [f] = await agenda.sbGet("config_v2", "key=eq.respaldo_estado&select=value&limit=1");
+  if (!f?.value) return true;                       // todavia no ha corrido la primera vez
+  const e = JSON.parse(f.value);
+  if (e.ok === false) throw new Error(e.porque || "no se pudo guardar");
+  if (Date.now() - Date.parse(e.en) > 9 * 864e5) throw new Error("lleva más de una semana sin guardarse");
+  return true;
+}
+
 const QUE_REVISA = [
   ["la base de datos", revisaBase],
   ["WhatsApp", revisaWhatsApp],
@@ -141,6 +153,7 @@ const QUE_REVISA = [
   ["la página de citas", revisaAgenda],
   ["los recordatorios", revisaRecordatorios],
   ["Google Calendar", revisaCalendario],
+  ["el respaldo de cada domingo", revisaRespaldo],
 ];
 
 /* El estado de la vuelta pasada vive en config_v2, para saber qué ya

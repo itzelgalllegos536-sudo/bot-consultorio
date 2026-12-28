@@ -10,6 +10,11 @@
 
 import { leerChat, guardarChat, enviarTexto, ventanaAbierta } from "./lib/comun.mjs";
 import { respaldaPlaticas } from "./lib/respaldo-platicas.mjs";
+import * as agenda from "./lib/agenda.mjs";
+import { destinoWa } from "./lib/telefono.mjs";
+import { copiaEnSuBase } from "./lib/espejo.mjs";
+import { deAyer } from "./lib/listas.mjs";
+import { PLANTILLA_CUIDADO, mandaEsta, textoPlantilla } from "./lib/plantillas.mjs";
 import { sb, sbPatch, mandaCorreo, correoDeCita, fechaLarga, hora12 } from "./lib/correos.mjs";
 
 // Una funcion programada NO puede llevar path propio: Netlify lo rechaza.
@@ -18,20 +23,11 @@ export const config = { schedule: "7 * * * *" };
 const json = (d, s = 200) =>
   new Response(JSON.stringify(d), { status: s, headers: { "Content-Type": "application/json" } });
 
-/* 10 dígitos de México → 52##########; los de EE. UU. traen su 1 */
-function waDe(tel) {
-  const d = String(tel || "").replace(/\D/g, "");
-  if (!d) return "";
-  if (d.length === 10) return "52" + d;
-  if (d.length === 11 && d[0] === "1") return d;
-  return d;
-}
-
 function textoDespues(cita) {
   const n = String(cita.nombre || "").split(" ")[0];
   return `Hola ${n}, gracias por venir hoy \u{1F9B7}\n\n`
     + `Cualquier molestia o duda con lo que te hicimos, escríbenos por aquí y te orientamos.\n\n`
-    + `Si te sentiste bien atendida, nos ayudaría mucho que nos dejes tu reseña.`;
+    + `Si te gustó la atención, nos ayudaría mucho que nos dejes tu reseña.`;
 }
 
 export default async (req) => {
@@ -63,7 +59,7 @@ export default async (req) => {
           continue;
         }
 
-        const wa = waDe(cita.telefono);
+        const wa = await destinoWa(cita.telefono);
         const texto = m.texto || (m.tipo === "despues" ? textoDespues(cita) : null);
         if (!wa || !texto) {
           await sbPatch("mensajes_prog_v2", `id=eq.${m.id}`,
@@ -100,7 +96,7 @@ export default async (req) => {
 
   /* ─── 2. los avisos de cita al especialista ─── */
   try {
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = agenda.hoyISO();
     const citas = await sb("citas_v2",
       `especialista_id=not.is.null&esp_avisado_en=is.null&fecha=gte.${hoy}&limit=40`);
 
@@ -128,6 +124,35 @@ export default async (req) => {
   } catch (e) {
     console.error("no pude leer las citas con especialista", e);
   }
+
+  /* ─── 3. cómo sigue, al día siguiente ───
+     A quien ayer se le hizo una extracción, cirugía o endodoncia. Entre
+     las 10 y las 6: antes o después molesta. Una sola vez. */
+  try {
+    const hora = Math.floor(agenda.minutosDeAhora() / 60) % 24;
+    const [c] = await sb("config_v2", "key=eq.cuidado_activo&select=value&limit=1");
+    if (hora >= 10 && hora < 18 && c?.value !== "0") {
+      for (const { p, l, fecha } of await deAyer()) {
+        const en = p.idioma === "en", wa = await destinoWa(p.telefono), n = p.nombre_corto || String(p.nombre || "").split(" ")[0];
+        const tema = `${en ? "your" : "su"} ${en ? "treatment" : String(l[0].nombre).toLowerCase()}`, texto = textoPlantilla("cuidado", n, tema, en);
+        const deja = (d) => agenda.sbPost("mensajes_prog_v2", { paciente_id: p.id, tipo: "cuidado", cuando: new Date().toISOString(), creado_en: new Date().toISOString(), texto, ...d });
+        if (!wa) { await deja({ estado: "falló", detalle: "sin teléfono" }); continue; }
+        try {
+          const chat = await leerChat(wa);
+          if (ventanaAbierta(chat)) await enviarTexto(wa, texto); else await mandaEsta(wa, PLANTILLA_CUIDADO, [n, tema], en);
+          chat.mensajes.push({ de: "isabella", texto, ts: Date.now() });
+          chat.cuidado = { que: l.map((t) => t.nombre).join(", "), fecha, ts: Date.now() };
+          await guardarChat(chat);
+          await copiaEnSuBase(wa, chat.nombre || n, "saliente", texto, p.id, "sistema");
+          await deja({ estado: "enviado", enviado_en: new Date().toISOString() });
+          hecho.whatsapp.push({ paciente: p.id, estado: "cómo sigue" });
+        } catch (e) { await deja({ estado: "falló", detalle: String(e.message).slice(0, 200) }).catch(() => {}); }
+      }
+    }
+  } catch (e) { console.error("cómo sigue:", e.message); }
+
+  /* ─── 4. las aseguranzas que ya cambiaron de año ─── */
+  try { await agenda.sbPost("rpc/seguros_renueva", {}); } catch (e) { console.error("año de las aseguranzas:", e.message); }
 
   /* ── y de una vez, la historia vieja ──────────────────────
      Pasa las platicas que ya existian del almacen a mensajes_v2.

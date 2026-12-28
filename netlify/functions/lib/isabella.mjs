@@ -5,10 +5,12 @@ import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 import { listarChats, leerChat } from "./comun.mjs";
 import { horariosPara, anotaOfrecidos, hoyNoSePuede, horarioEnPalabras } from "./horarios.mjs";
 import { pule } from "./estilo.mjs";
+import { piensa, criterios } from "./cerebro.mjs";
+import { anotaEspera, quienLoQuiere } from "./listas.mjs";
 import { contexto as borradoresPendientes } from "./borrador.mjs";
+import { bloqueGrupos, citaDeGrupo, grupos, correPrecios, TOOL_PRECIOS } from "./grupos.mjs";
 import { buscaTipo, cobroPendiente, enDinero, esDeAlta } from "./cobro.mjs";
 
-const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 
 const TOOLS = [
   {
@@ -93,6 +95,21 @@ const TOOLS = [
         en_ingles: { type: "boolean", description: "true si la plática va en inglés." },
       },
       required: ["tipo"],
+    },
+  },
+  {
+    name: "avisarle_si_se_abre",
+    description:
+      "Lo anota en la lista de espera: quien quiere venir antes si se desocupa un lugar, o a quien no le quedó ningún horario. Úsala cuando lo pida o cuando te diga que sí quiere que le avisen. No le prometas que se va a abrir uno.",
+    input_schema: {
+      type: "object",
+      properties: {
+        para: { type: "string", description: "Para qué es la cita" },
+        dias: { type: "array", items: { type: "integer" }, description: "Días que puede: 1 lunes … 6 sábado. Vacío si cualquiera." },
+        turno: { type: "string", enum: ["cualquiera", "manana", "tarde"] },
+        nombre: { type: "string", description: "Su nombre, si ya te lo dio" },
+      },
+      required: ["para"],
     },
   },
   {
@@ -208,14 +225,29 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
       await agenda.cancelar(cita.id, args.motivo || "cancelada por el paciente por WhatsApp");
       avisos.push({
         tipo: "cita",
-        detalle: `CANCELÓ su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Motivo: ${args.motivo || "no lo dijo"}.`,
+        detalle: `CANCELÓ su cita del ${agenda.fechaEnPalabras(cita.fecha)} a las ${agenda.horaEnPalabras(cita.hora)}. Motivo: ${args.motivo || "no lo dijo"}.` + (await quienLoQuiere(cita)),
       });
       return "Cancelada. Pregúntale si quiere que le busques otro día.";
     }
 
+    if (nombre === "avisarle_si_se_abre") {
+      const [cita] = await agenda.citasDe(chat.wa_id, paciente);
+      await anotaEspera({ paciente_id: paciente?.id || null, nombre: (paciente && agenda.nombreDe(paciente)) || args.nombre || chat.nombre || "+" + chat.wa_id,
+        telefono: chat.wa_id, tratamiento: args.para, dias: args.dias, turno: args.turno, antes_de: cita?.fecha || null, cita_id: cita?.id || null });
+      avisos.push({ tipo: "cita", detalle: `Quiere que le avises si se abre un lugar para ${args.para}. Ya está en la lista de espera.` });
+      return "Anotado. Dile que si se desocupa un lugar le avisamos por aquí. No le prometas que va a pasar.";
+    }
+
+    /* de que tipo de paciente es: se queda anotado en la platica, para
+       que no cambie de costo a la mitad */
+    if (nombre === "precios_del_tipo") return correPrecios(chat, args.grupo);
+    if ((nombre === "horarios_disponibles" || nombre === "apartar_cita") && args.grupo && !chat.grupo) await correPrecios(chat, args.grupo);
+    const delGrupo = (nombre === "horarios_disponibles" || nombre === "apartar_cita") && chat.grupo
+      ? await citaDeGrupo(chat.grupo, `${args.tipo || ""} ${args.motivo || ""}`, paciente?.idioma === "en" || Boolean(args.en_ingles)) : null;
+
     if (nombre === "horarios_disponibles") {
       const h = await horariosPara({
-        chat, tipo: args.tipo || "primera vez", franja: args.franja || "cualquiera",
+        chat, tipo: args.tipo || "primera vez", duracion: delGrupo?.duracion_min || null, franja: args.franja || "cualquiera",
         fecha: args.fecha || null, hora: args.hora ? String(args.hora).slice(0, 5) : null,
         mas: Boolean(args.mas_opciones), en: Boolean(args.en_ingles),
       });
@@ -249,7 +281,7 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
          seguimiento no decide el modelo: decide si ya es paciente. */
       const en = paciente?.idioma === "en";
       const deAlta = await esDeAlta(paciente?.id);
-      const tipo = (await buscaTipo({ nombre: args.tipo, deAlta, en })) ||
+      const tipo = delGrupo || (await buscaTipo({ nombre: args.tipo, deAlta, en })) ||
         (await buscaTipo({ nombre: args.motivo, deAlta, en })) ||
         (deAlta ? null : await buscaTipo({ nombre: "primera vez", deAlta: false, en }));
       if (!tipo)
@@ -281,6 +313,12 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
           (liga ? `Ya le di su liga de ${enDinero(anticipo, moneda)}.`
                 : `\u26A0\uFE0F NO salió su liga de ${enDinero(anticipo, moneda)}: mándasela tú.`),
       });
+      /* su expediente nuevo queda del tipo que le toca, para que su plan
+         salga con esos precios en el portal */
+      if (delGrupo && !paciente && cita?.paciente_id) {
+        const g = (await grupos()).find((x) => String(x.id) === String(chat.grupo));
+        if (Number(g?.tipo_paciente) === 3) await agenda.sbPatch("pacientes_v2", `id=eq.${cita.paciente_id}`, { tipo_paciente: 3 }).catch((e) => console.error("Tipo de paciente:", e.message));
+      }
       const dinero = anticipo
         ? `$${Number(anticipo).toLocaleString("es-MX")} ${moneda || "MXN"}` : null;
       /* pedia hoy y ya escogio otro dia: esa pregunta ya no va */
@@ -361,40 +399,12 @@ function historialParaClaude(mensajes) {
    cada herramienta que uso, con que la llamo y que le contesto, y
    eso se guarda junto al mensaje. Es lo mismo que ella veria si
    pudiera asomarse por encima del hombro de Isabella. */
-async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700, traza }) {
-  for (let i = 0; i < 8; i++) {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": process.env.ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      /* ── EL MISMO TEXTO, OCHO VECES ───────────────────────
-         Las instrucciones y las herramientas son identicas en cada
-         vuelta, y un solo mensaje puede dar hasta ocho: son ~6,600
-         tokens del lado de la paciente y ~7,700 del lado de la
-         doctora que se mandaban completos cada vez. Marcandolos
-         para cache, la primera vuelta los guarda y las siguientes
-         los leen a una fraccion del precio.
-
-         El corte va en las instrucciones, que van despues de las
-         herramientas: asi las dos cosas entran al cache. Lo que
-         cambia en cada vuelta -la conversacion- se queda fuera, que
-         es justo como debe ser. */
-      body: JSON.stringify({
-        model: MODELO,
-        max_tokens: maxTokens,
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        tools,
-        messages,
-      }),
-    });
-    const data = await r.json();
-    if (!r.ok) {
-      console.error("Error de Claude", r.status, JSON.stringify(data));
-      throw new Error(data?.error?.message || `Claude ${r.status}`);
-    }
+async function vuelta({ system, tools, messages, ejecuta, traza }) {
+  const estado = {};
+  for (let i = 0; i < 12; i++) {
+    /* las instrucciones van marcadas para cache: son identicas en cada
+       vuelta y asi las siguientes se leen a una fraccion del precio */
+    const data = await piensa({ system, tools, messages, estado });
     const usos = data.content.filter((c) => c.type === "tool_use");
     if (data.stop_reason !== "tool_use" || usos.length === 0) {
       const dicho = data.content.filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
@@ -411,7 +421,7 @@ async function vuelta({ system, tools, messages, ejecuta, maxTokens = 700, traza
         con: t.input || {},
         resultado: String(salida == null ? "" : salida).slice(0, 500),
       });
-      resultados.push({ type: "tool_result", tool_use_id: t.id, content: salida });
+      resultados.push({ type: "tool_result", tool_use_id: t.id, content: typeof salida === "string" ? salida : JSON.stringify(salida ?? "") });
     }
     messages.push({ role: "user", content: resultados });
   }
@@ -465,7 +475,7 @@ async function quienEspera() {
 
 /* Las que sólo consultan, y las que sólo dejan un borrador: si entra otro
    mensaje suyo mientras tanto, esa respuesta se tira y se contesta junto. */
-const SOLO_LEE = /^(quien_viene|opciones_de_cita|buscar_paciente|quien_debe|corte_del_dia|aseguranza|claims|a_quien_le_escribo|plantillas|familia_de|catalogo|gastos_del_mes|ortodoncia|en_conjunto|leer_conversacion|contestar_al_que_espera|mandar_al_paciente)$/;
+const SOLO_LEE = /^(ver_criterios|por_agendar|quien_viene|opciones_de_cita|buscar_paciente|quien_debe|corte_del_dia|aseguranza|claims|a_quien_le_escribo|plantillas|familia_de|catalogo|gastos_del_mes|ortodoncia|en_conjunto|leer_conversacion|contestar_al_que_espera|mandar_al_paciente)$/;
 
 export async function responderDoctora(chat, quien, enviar) {
   const messages = historialParaClaude(chat.mensajes);
@@ -473,10 +483,9 @@ export async function responderDoctora(chat, quien, enviar) {
   let reglas = null, tipos = [];
   try { ({ reglas, tipos } = await agenda.cargar()); } catch { /* sin reglas se sigue */ }
   const texto = await vuelta({
-    system: promptDoctora(quien, reglas, tipos) + (await quienEspera()) + borradoresPendientes(chat),
+    system: promptDoctora(quien, reglas, tipos) + (await criterios("interno")) + (await quienEspera()) + borradoresPendientes(chat),
     tools: TOOLS_DOCTORA,
     messages,
-    maxTokens: 900,
     ejecuta: (nombre, args) => {
       if (!SOLO_LEE.test(nombre)) movio = true;
       return ejecutaDoctora(nombre, args, quien, { chat, enviar: enviar || (async () => false) });
@@ -588,6 +597,15 @@ async function sinHoras(texto, opciones, en) {
   return dicho ? `${dicho} ${cierre}` : cierre;
 }
 
+/* si ayer le hicieron algo y le preguntamos como sigue, que lo sepa */
+async function delCuidado(chat) {
+  const c = chat.cuidado;
+  if (!c?.que || Date.now() - Number(c.ts || 0) > 6 * 864e5) return "";
+  return `\n\n# Viene de un tratamiento\nEl ${agenda.fechaEnPalabras(c.fecha)} se le hizo: ${c.que}. Le preguntamos cómo sigue. Si te cuenta que va bien, alégrate con él en una línea y ya. ` +
+    `Si dice que tiene dolor fuerte, sangrado que no para, hinchazón, fiebre, pus, adormecimiento, o que no puede abrir la boca o tragar: registra un aviso 'urgente' con lo que dijo, y dile que ya se lo estás pasando a la doctora y que, si le cuesta respirar o tragar o el sangrado no para, vaya a urgencias de una vez. ` +
+    `Tú no recetas, no cambias medicinas ni le dices que es normal.`;
+}
+
 export async function responder(chat) {
   const messages = historialParaClaude(chat.mensajes);
   const avisos = [];
@@ -610,6 +628,7 @@ export async function responder(chat) {
     loUltimo(chat.mensajes) +
     deDondeLlego(chat) +
     (await listaDePrecios(chat.paciente?.idioma === "en")) +
+    (await bloqueGrupos(chat, chat.paciente?.idioma === "en")) +
     (await ligaPorMandar(chat)) +
     ((await esDeAlta(chat.paciente?.id))
       ? "\n\nYa es paciente dado de alta: su consulta es la de seguimiento (revisión), no la de primera vez."
@@ -624,14 +643,19 @@ export async function responder(chat) {
                  razon: "agenda_tipos_v2 vino vacía: Isabella se quedó sin precios ni tipos que ofrecer" });
 
   const salida = {};
+  const hayGrupos = (await grupos()).map((g) => String(g.id));
   let texto = await vuelta({
-    system: SYSTEM_PROMPT + contexto,
-    tools: TOOLS,
+    system: SYSTEM_PROMPT + (await criterios("pacientes")) + contexto + (await delCuidado(chat)),
+    tools: !hayGrupos.length ? TOOLS : [...TOOLS, TOOL_PRECIOS(hayGrupos)].map((t) => !["horarios_disponibles", "apartar_cita"].includes(t.name) ? t
+      : { ...t, input_schema: { ...t.input_schema, properties: { ...t.input_schema.properties, grupo: { type: "string", enum: hayGrupos, description: "Sólo si es de uno de los tipos de paciente con costos distintos: su id." } } } }),
     messages,
     ejecuta: (nombre, args) => ejecutar(nombre, args, chat, avisos, salida),
     traza,
   });
   const opciones = salida.opciones || [];
+  /* se quedo sin nada que decir: al paciente no se le deja callado */
+  if (!texto && !avisos.length) avisos.push({ tipo: "no_se", detalle: "Isabella no supo qué contestarle.",
+    pregunta: `¿Qué le contesto a ${chat.nombre || "+" + chat.wa_id}?` });
   texto = await pule(await sinHoras(texto, opciones, salida.en));
   anotaOfrecidos(chat, opciones, salida.duracion, { en: salida.en });
   return { texto, avisos, traza, opciones, en: salida.en };

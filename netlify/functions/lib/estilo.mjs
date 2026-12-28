@@ -3,6 +3,7 @@
    verdad. Pedirselo al modelo en las instrucciones no basta: aqui se
    revisa el mensaje ANTES de mandarlo y, si trae una de estas, se
    reescribe. */
+import { piensa, textoDe } from "./cerebro.mjs";
 const VETADAS = [
   /hola,?\s+buenas\s*(?=[!.,¡¿?]|$)/i,
   /^¡?buenas!/i,
@@ -27,16 +28,8 @@ const numeros = (t) => (String(t || "").replace(/https?:\/\/\S+/g, "").match(/\d
 export async function pule(texto) {
   if (!texto || !malDicho(texto).length) return texto;
   try {
-    const r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": process.env.ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: process.env.CLAUDE_MODEL || "claude-sonnet-5-5",
-        max_tokens: 500,
+    /* corregir una palabra no necesita pensarle mucho */
+    const d = await piensa({ esfuerzo: "low", max: 4000,
         system:
           "CORRECCION DE ESTILO. Reescribe el mensaje de WhatsApp de una recepcionista dental: amable, educada, vocabulario cuidado, de tú, igual de corto. " +
           "No cambies ningún dato, hora, precio ni liga, y no agregues nada. Sustituye así: " +
@@ -45,13 +38,11 @@ export async function pule(texto) {
           "'apartar / apartártelo / apartada' → 'agendar tu cita / agendada'; 'se te guarda' → 'tu horario queda reservado'; " +
           "'queda fija' → 'queda confirmada'. No pidas perdón por horarios anteriores. Devuelve SOLO el mensaje.",
         messages: [{ role: "user", content: texto }],
-      }),
     });
-    const d = await r.json();
-    const nuevo = (d?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+    const nuevo = textoDe(d);
     /* si se perdio una liga o cambio un numero, vale mas la frase fea
        que una cita a otra hora o un pago perdido */
-    if (!r.ok || !nuevo || ligas(texto).some((l) => !nuevo.includes(l)) || numeros(nuevo) !== numeros(texto)) return texto;
+    if (!nuevo || ligas(texto).some((l) => !nuevo.includes(l)) || numeros(nuevo) !== numeros(texto)) return texto;
     return nuevo;
   } catch (e) {
     console.error("No pude pulir el mensaje:", e.message);

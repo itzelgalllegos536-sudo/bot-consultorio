@@ -12,7 +12,7 @@ export function getStore(opciones) {
       if (v === undefined) return null;
       return opts?.type === "json" ? JSON.parse(v) : v;
     },
-    async set(clave, valor) { datos.set(clave, String(valor)); },
+    async set(clave, valor) { datos.set(clave, valor); },
     async setJSON(clave, valor) { datos.set(clave, JSON.stringify(valor)); },
     async delete(clave) { datos.delete(clave); },
     async list({ prefix = "" } = {}) {

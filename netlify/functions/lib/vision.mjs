@@ -11,23 +11,14 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import * as agenda from "./agenda.mjs";
+import { piensa, textoDe } from "./cerebro.mjs";
 const { sbGet, sbPost, sbPatch, sbSubir } = agenda;
 
-const MODELO = process.env.CLAUDE_MODEL || "claude-sonnet-5-5";
 const hoy = () => agenda.hoyISO();
 
 /** Lee la foto y dice qué es y qué trae. No decide nada. */
 export async function leeFoto(base64, mime) {
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": process.env.ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: MODELO,
-      max_tokens: 700,
+  const data = await piensa({ esfuerzo: "medium", max: 8000,
       system:
         "Lees fotos que manda una dentista desde su consultorio. Devuelves SOLO un JSON, sin nada alrededor y sin ```.\n\n" +
         'Formas posibles:\n' +
@@ -49,11 +40,8 @@ export async function leeFoto(base64, mime) {
           ],
         },
       ],
-    }),
   });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data?.error?.message || `Claude ${r.status}`);
-  const texto = (data.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
+  const texto = textoDe(data);
   const limpio = texto.replace(/```json?|```/g, "").trim();
   try {
     return JSON.parse(limpio);
