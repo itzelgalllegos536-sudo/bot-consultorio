@@ -583,6 +583,24 @@ function momento() {
 
 /* Los horarios van en los botones. Si de todos modos escribio horas, se
    quitan esas frases: dos listas en un mensaje es justo lo que confunde. */
+/* ── SOLO SALUDA ──
+   La doctora no quiere que se presente. El texto de como habla ya lo
+   dice; esto lo asegura aunque el modelo se confunda con platicas
+   viejas donde si lo hacia. Si le preguntan quien es, contesta. */
+const PREGUNTA_QUIEN = /qui[eé]n (eres|es|habla|contesta|me)|c[oó]mo te llamas|tu nombre|con qui[eé]n|eres (una? )?(bot|robot|persona|humana?|m[aá]quina|ia|real)|inteligencia artificial|who('s| is| are)|your name|are you (a |an )?(bot|robot|human|real|person|ai)/i;
+export function sinPresentarse(texto, chat) {
+  if (!texto) return texto;
+  const suyos = [];
+  for (const m of [...(chat?.mensajes || [])].reverse()) { if (m.de !== "paciente") break; suyos.push(String(m.texto || "")); }
+  if (suyos.some((x) => PREGUNTA_QUIEN.test(x))) return texto;
+  const quien = "(?:te (?:saluda|escribe|atiende)|(?:yo )?soy|habla|mi nombre es|i'm|i am|this is|my name is) isabella\\b(?:\\b(?:Dra?|Dras|Mrs?|Ms)\\.|[^.!?\\n])*[.!?]?\\s*";
+  const sin = String(texto)
+    .replace(new RegExp(`(^|[.!?¡]\\s*|\\n)${quien}`, "gi"), "$1")
+    .replace(new RegExp(`,\\s*${quien}`, "gi"), ". ")
+    .replace(/[ \t]{2,}/g, " ").trim();
+  return /[a-záéíóúñ]{3}/i.test(sin) ? sin : texto;
+}
+
 async function sinHoras(texto, opciones, en) {
   if (!opciones?.length) return texto;
   const { reglas: r } = await agenda.cargar();
@@ -656,7 +674,7 @@ export async function responder(chat) {
   /* se quedo sin nada que decir: al paciente no se le deja callado */
   if (!texto && !avisos.length) avisos.push({ tipo: "no_se", detalle: "Isabella no supo qué contestarle.",
     pregunta: `¿Qué le contesto a ${chat.nombre || "+" + chat.wa_id}?` });
-  texto = await pule(await sinHoras(texto, opciones, salida.en));
+  texto = sinPresentarse(await pule(await sinHoras(texto, opciones, salida.en)), chat);
   anotaOfrecidos(chat, opciones, salida.duracion, { en: salida.en });
   return { texto, avisos, traza, opciones, en: salida.en };
 }

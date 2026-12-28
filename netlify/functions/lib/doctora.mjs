@@ -452,8 +452,8 @@ const TOOLS_BASE = [
         fecha: { type: "string" },
         hora_ini: { type: "string" },
         hora_fin: { type: "string" },
-        motivo: { type: "string" },
-        doctora: { type: "string", description: "itzel, karina o las dos. Si no dice, itzel." },
+        motivo: { type: "string", description: "La razón o qué es, corto." },
+        doctora: { type: "string", description: "Quién no agenda. 'las dos' si pide bloquear el horario o cierra el consultorio: nadie agenda. 'itzel' si es un compromiso o evento personal de ella (curso, viaje, no va a ir): la otra doctora sí puede usar el sillón. 'karina' si es de Karina. Si no queda claro, itzel." },
       },
       required: ["fecha"],
     },
@@ -1580,9 +1580,9 @@ async function corre(nombre, a, quien, ctx) {
       }
       const textos = {
         indicaciones_antes:
-          "Hola 🙂 Soy Isabella. Te paso las indicaciones para antes de tu cita: desayuna normal (salvo que la doctora te haya dicho otra cosa), tómate tus medicamentos de siempre, y si te indicaron antibiótico, empiézalo a la hora que te dijo la doctora. Llega 10 minutos antes.",
+          "Hola 🙂 Te pasamos las indicaciones para antes de tu cita: desayuna normal (salvo que la doctora te haya dicho otra cosa), tómate tus medicamentos de siempre, y si te indicaron antibiótico, empiézalo a la hora que te dijo la doctora. Llega 10 minutos antes.",
         indicaciones_despues:
-          "Hola 🙂 Soy Isabella. Te paso las indicaciones para después de tu tratamiento: no te enjuagues fuerte las primeras horas, come del lado contrario y algo blando el día de hoy, y si te recetaron algo, tómalo como te lo indicó la doctora. Si tienes dolor que no cede o se te hincha, escríbeme.",
+          "Hola 🙂 Te pasamos las indicaciones para después de tu tratamiento: no te enjuagues fuerte las primeras horas, come del lado contrario y algo blando el día de hoy, y si te recetaron algo, tómalo como te lo indicó la doctora. Si tienes dolor que no cede o se te hincha, escríbeme.",
         recado: a.texto || "",
       };
       if (a.que === "recado" && !a.texto) return "¿Qué quiere que le diga? Pregúntaselo.";
