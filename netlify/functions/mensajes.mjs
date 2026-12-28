@@ -14,6 +14,7 @@ import * as agenda from "./lib/agenda.mjs";
 import { destinoWa } from "./lib/telefono.mjs";
 import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { deAyer } from "./lib/listas.mjs";
+import { automaticos } from "./lib/consentimientos.mjs";
 import { PLANTILLA_CUIDADO, mandaEsta, textoPlantilla } from "./lib/plantillas.mjs";
 import { sb, sbPatch, mandaCorreo, correoDeCita, fechaLarga, hora12 } from "./lib/correos.mjs";
 
@@ -150,6 +151,9 @@ export default async (req) => {
       }
     }
   } catch (e) { console.error("cómo sigue:", e.message); }
+
+  /* ─── los consentimientos de las citas que vienen ─── */
+  try { hecho.consentimientos = await automaticos(); } catch (e) { console.error("consentimientos:", e.message); }
 
   /* ─── 4. las aseguranzas que ya cambiaron de año ─── */
   try { await agenda.sbPost("rpc/seguros_renueva", {}); } catch (e) { console.error("año de las aseguranzas:", e.message); }

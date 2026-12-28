@@ -9,6 +9,7 @@
 import { leerChat, guardarChat, ventanaAbierta } from "./comun.mjs";
 import { horariosPara, anotaOfrecidos, conOpciones } from "./horarios.mjs";
 import { copiaEnSuBase } from "./espejo.mjs";
+import { sbPatch } from "./agenda.mjs";
 
 const VIVE = 24 * 36e5;
 const SI = /^\s*(s[ií]+|s[ií],? ?(m[aá]nda(lo|selo|le)|env[ií]a(lo|selo|le)|por ?fa(vor)?|as[ií])|m[aá]nda(lo|selo)( as[ií])?|env[ií]a(lo|selo)( as[ií])?|ok(ay)?|dale|va|adelante|perfecto|est[aá] bien|as[ií] est[aá] bien)[\s.!👍]*$/iu;
@@ -85,6 +86,11 @@ export async function decide(chat, texto, toque, enviar) {
   if (!(await enviar(b.wa, b.texto, b.opciones || []))) return { texto: `No salió el mensaje para ${primero(b.nombre)}. Sigue pendiente: contéstame "sí" y lo intento otra vez.` };
 
   quita();
+  if (b.liga_id) {
+    const ya = new Date().toISOString();
+    await sbPatch("consent_ligas_v2", `id=eq.${b.liga_id}`, { estado: "enviada", canal: "whatsapp", enviado_en: ya }).catch((e) => console.error("Liga:", e.message));
+    if (b.cita_id) await sbPatch("citas_v2", `id=eq.${b.cita_id}`, { consent_enviado_en: ya }).catch(() => {});
+  }
   const chatP = await leerChat(b.wa);
   if (b.sigue) {
     const ultimo = chatP.mensajes.at(-1);

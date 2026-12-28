@@ -3,6 +3,7 @@ import {
   leerChat,
   guardarChat,
   yaVisto,
+  anotaCanal,
   enviarTexto,
   enviarOpciones,
   marcarLeido,
@@ -120,6 +121,7 @@ export async function procesar(body) {
         (value.contacts || []).map((c) => [c.wa_id, c.profile?.name || ""])
       );
       for (const msg of value.messages || []) {
+        await anotaCanal(msg.from, Boolean(value.metadata?.sms)).catch((e) => console.error("Canal:", e.message));
         await atenderMensaje(msg, nombres[msg.from] || "");
       }
     }

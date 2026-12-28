@@ -101,7 +101,7 @@ const dinero = n => "$" + Number(n || 0).toLocaleString("es-MX");
 const LOGO = process.env.URL_LOGO
   || "https://consultorio-ig.netlify.app/logo-itzel-transparente.png";
 
-const MARCO = (titulo, cuerpo) => `
+export const MARCO = (titulo, cuerpo) => `
 <div style="font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;background:#F3EFEE;padding:28px 16px">
   <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:18px;padding:30px 28px 26px">
     <div style="text-align:center;margin-bottom:4px">

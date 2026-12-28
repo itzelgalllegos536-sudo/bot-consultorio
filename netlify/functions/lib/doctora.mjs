@@ -13,6 +13,7 @@
 //  Lo demás se hace y se avisa.
 // ═══════════════════════════════════════════════════════════════════
 
+import { creaLiga, docsDeCita, ligaDe, mandaLiga, textos as textosConsent } from "./consentimientos.mjs";
 import * as agenda from "./agenda.mjs";
 import { ligaDeClip } from "./clip.mjs";
 import * as vision from "./vision.mjs";
@@ -709,6 +710,7 @@ const TOOLS_BASE = [
           enum: ["consentimiento", "indicaciones_antes", "indicaciones_despues", "recado"],
         },
         texto: { type: "string", description: "Para el recado: lo que quiere decirle" },
+        confirmado: { type: "boolean", description: "Solo para el consentimiento de quien lleva más de 24 h sin escribir: true cuando ella ya dijo que sí se mande" },
       },
       required: ["paciente_id", "que"],
     },
@@ -1548,9 +1550,22 @@ async function corre(nombre, a, quien, ctx) {
       const [pac] = await sbGet("pacientes_v2", `id=eq.${a.paciente_id}`);
       if (!pac) return "No encontré a ese paciente.";
       if (!pac.telefono) return `${nombreDe(pac)} no tiene teléfono en su expediente.`;
+      if (a.que === "consentimiento") {
+        const cita = (await sbGet("citas_v2", `paciente_id=eq.${pac.id}&fecha=gte.${agenda.hoyISO()}&estado=in.(pendiente,confirmada)&order=fecha.asc,hora.asc&limit=1`))[0];
+        if (!cita) return `${nombreDe(pac)} no tiene cita próxima, así que no sé qué formato le toca. Que lo mande desde su expediente en el portal.`;
+        const { docs, sinFormato, yaFirmados } = await docsDeCita(cita, pac);
+        if (!docs.length) return yaFirmados.length ? "Ya lo firmó." : `Para "${cita.tratamiento || "esa cita"}" no hay formato de consentimiento${sinFormato.length ? " y sí debería llevar" : ""}. Lo puede escribir en el portal, en Papelería.`;
+        const liga = await creaLiga({ paciente: pac, cita, docs }), wa = (await destinoWa(pac.telefono)) || pac.telefono;
+        const que = docs.map((d) => d.nombre).join(", "), falta = sinFormato.length ? ` De ${sinFormato.join(", ")} no hay formato.` : "";
+        if (!ventanaAbierta(await leerChat(wa))) {
+          if (!a.confirmado) return `Es el consentimiento de ${que}.${falta} Hace más de 24 h que no escribe: sale con la plantilla. Pregúntale si se lo mandas y, si dice que sí, vuelve a llamar con confirmado=true.`;
+          try { await mandaLiga({ liga, paciente: pac, cita }); return `Mandado: consentimiento de ${que}.${falta}`; }
+          catch (e) { return `No salió: ${/132001|does not exist/i.test(e.message) ? "Meta todavía no aprueba la plantilla" : e.message}. Esta es su liga para que se la pase ella: ${ligaDe(liga)}`; }
+        }
+        ponBorrador(ctx.chat, { wa, nombre: nombreDe(pac), texto: textosConsent(pac, cita, liga).largo, paciente_id: pac.id, liga_id: liga.id, cita_id: cita.id });
+        return BORRADOR_LISTO + falta;
+      }
       const textos = {
-        consentimiento:
-          "Hola 🙂 Soy Isabella, del consultorio de la Dra. Itzel Gallegos. Antes de tu tratamiento necesitamos tu consentimiento informado. Te lo comparto aquí para que lo leas con calma; cualquier duda me dices y la doctora te la resuelve.",
         indicaciones_antes:
           "Hola 🙂 Soy Isabella. Te paso las indicaciones para antes de tu cita: desayuna normal (salvo que la doctora te haya dicho otra cosa), tómate tus medicamentos de siempre, y si te indicaron antibiótico, empiézalo a la hora que te dijo la doctora. Llega 10 minutos antes.",
         indicaciones_despues:
@@ -1721,7 +1736,7 @@ Tienes las herramientas del consultorio: la agenda, los expedientes, el plan de 
 Las herramientas son para TOCAR el sistema —mover la agenda, cobrar, abrir un expediente— y para sacar datos reales de sus pacientes y sus precios. Para lo demás usas tu cabeza.
 
 **Nunca contestes "eso no lo puedo hacer" sin haberlo intentado.** Si de verdad no se puede, no te quedes en el no: di en media frase por qué y ofrécele lo más cercano que sí sirva. Ejemplos de cómo se hace bien:
-- "SMS no mando, pero te escribo el texto y lo mandas tú desde tu celular. ¿Te lo paso?"
+- "SMS no mando yo, pero te escribo el texto y lo mandas tú desde tu celular. ¿Te lo paso?" (el consentimiento sí tiene su botón de mensaje de texto en el portal)
 - "Esa plantilla no existe en inglés. Te escribo una ahorita y tú la das de alta."
 - "No tengo cómo abrir eso, pero lo mismo lo puedes ver en [donde sea]."
 

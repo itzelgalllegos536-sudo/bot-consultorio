@@ -1,4 +1,5 @@
 import { getStore } from "@netlify/blobs";
+import { haySms, mandaSms } from "./sms.mjs";
 
 const GRAPH = `https://graph.facebook.com/${process.env.GRAPH_VERSION || "v27.0"}`;
 
@@ -6,7 +7,39 @@ export function store() {
   return getStore({ name: "chats", consistency: "strong" });
 }
 
+/* ── quien no usa WhatsApp ──
+   Se marca en su expediente (canal = sms), o se sabe porque nos escribio
+   por mensaje de texto. Todo lo que el sistema le manda sale por ahi. */
+let _sms = null, _smsHasta = 0;
+export const olvidaSms = () => { _smsHasta = 0; };
+async function marcados() {
+  if (_sms && Date.now() < _smsHasta) return _sms;
+  try {
+    const { sbGet, diezDigitos } = await import("./agenda.mjs");
+    _sms = new Set((await sbGet("pacientes_v2", "canal=eq.sms&select=telefono")).map((p) => diezDigitos(p.telefono)).filter((d) => d.length === 10));
+  } catch (e) { console.error("Quién va por mensaje de texto:", e.message); _sms = _sms || new Set(); }
+  _smsHasta = Date.now() + 60000;
+  return _sms;
+}
+export async function porSms(waId) {
+  const n = String(waId || "").replace(/\D/g, "");
+  if ((await marcados()).has(n.slice(-10))) return true;
+  return haySms() ? Boolean((await store().get(`chat/${n}`, { type: "json" }))?.entroPorSms) : false;
+}
+/** Por donde nos acaba de escribir: por ahi se le contesta. */
+export async function anotaCanal(waId, sms) {
+  const c = await store().get(`chat/${waId}`, { type: "json" });
+  if (Boolean(c?.entroPorSms) === sms) return;
+  const chat = c || (await leerChat(waId)); chat.entroPorSms = sms; await guardarChat(chat);
+}
+const SIN_SMS = "No usa WhatsApp y los mensajes de texto todavía no están conectados";
+
 export async function leerChat(waId) {
+  const chat = await leeChat(waId);
+  chat.canal = chat.entroPorSms || (await marcados()).has(String(waId).slice(-10)) ? "sms" : null;
+  return chat;
+}
+async function leeChat(waId) {
   const data = await store().get(`chat/${waId}`, { type: "json" });
   return (
     data || {
@@ -46,6 +79,7 @@ export async function yaVisto(msgId) {
 }
 
 export async function enviarTexto(to, body) {
+  if (await porSms(to)) { if (!haySms()) throw new Error(SIN_SMS); return mandaSms(to, body); }
   const r = await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
     method: "POST",
     headers: {
@@ -71,6 +105,7 @@ export async function enviarTexto(to, body) {
  *  vista; de 4 a 10, en una lista que se abre. Si Meta no lo acepta, sale
  *  escrito: el paciente nunca se queda sin sus horarios. */
 export async function enviarOpciones(to, body, opciones, en = false) {
+  if (await porSms(to)) return enviarTexto(to, `${body}\n\n${opciones.map((o) => `- ${o.cuando}`).join("\n")}`);
   const interactive = opciones.length <= 3
     ? { type: "button", body: { text: body },
         action: { buttons: opciones.map((o) => ({ type: "reply", reply: { id: o.id, title: o.boton.slice(0, 20) } })) } }
@@ -113,6 +148,8 @@ export async function enviarOpciones(to, body, opciones, en = false) {
    intentan las formas posibles, de la mas completa a la mas simple, y
    se queda con la primera que pegue. */
 export async function enviarPlantilla(to, plantilla, parametros = [], idioma = "es_MX", encabezado = null) {
+  /* sin esto Meta decia "enviado" y a quien no tiene WhatsApp nunca le llegaba */
+  if (await porSms(to)) throw new Error(SIN_SMS);
   const cuerpos = parametros.length === 3
     ? [parametros, [parametros[0], parametros[2]]]   // con doctora y sin ella
     : [parametros];
@@ -171,10 +208,12 @@ async function mandaPlantilla(to, plantilla, parametros = [], idioma = "es_MX", 
 
 /** ¿la persona nos escribió en las últimas 24 h? Si no, solo se puede plantilla. */
 export function ventanaAbierta(chat) {
+  if (chat?.canal === "sms") return true;   // el mensaje de texto no tiene ventana
   return Date.now() - (chat?.ultimoMensajePaciente || 0) < 24 * 60 * 60 * 1000;
 }
 
 export async function marcarLeido(msgId) {
+  if (/^SM|^MM/.test(String(msgId))) return;
   try {
     await fetch(`${GRAPH}/${process.env.WA_PHONE_ID}/messages`, {
       method: "POST",

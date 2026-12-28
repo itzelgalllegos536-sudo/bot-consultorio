@@ -16,6 +16,7 @@
 
 import { copiaEnSuBase } from "./lib/espejo.mjs";
 import { destinoWa } from "./lib/telefono.mjs";
+import { haySms } from "./lib/sms.mjs";
 import { sesionDe } from "./lib/sesion.mjs";
 import * as agenda from "./lib/agenda.mjs";
 import { PLANTILLA_CUIDADO, PLANTILLA_SEGUIMIENTO, mandaEsta, textoPlantilla } from "./lib/plantillas.mjs";
@@ -106,6 +107,7 @@ export default async (req) => {
 
   try {
     const chat = await leerChat(wa);
+    if (chat.canal === "sms" && !haySms()) return json({ ok: false, motivo: "sms", error: "No usa WhatsApp. Ábrelo en Mensajes: ya va escrito." }, 409);
 
     if (ventanaAbierta(chat)) {
       await enviarTexto(wa, texto);
@@ -124,7 +126,7 @@ export default async (req) => {
       chat.actualizado = Date.now();
       await guardarChat(chat);
       await copiaEnSuBase(wa, chat.nombre || b.nombre, "saliente", texto, chat.paciente?.id, "manual");
-      return json({ ok: true, como: "texto" });
+      return json({ ok: true, como: chat.canal === "sms" ? "sms" : "texto" });
     }
 
     /* Lo que NO es de una cita (limpieza, ajuste, cómo sigue) lleva su

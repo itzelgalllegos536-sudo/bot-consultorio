@@ -8,7 +8,7 @@ for(const t of ['pagos_v2','tratamientos_v2','planes_v2','cheques_v2','claim_lin
  await db.exec(`create table ${t}(${c.join(',')})`);
  for(const r of B.reglas.filter(r=>r.startsWith(t+' CHECK'))) await db.exec(`alter table ${t} add ${r.slice(t.length+1)}`);
 }
-await db.exec(`create table if not exists config_v2(key text primary key, value text); insert into config_v2 values('ajuste_tipo3','0') on conflict do nothing; create table if not exists catalogo_tratamientos(id uuid primary key default gen_random_uuid(), nombre text, precio numeric)`);
+await db.exec(`create table if not exists config_v2(key text primary key, value text); insert into config_v2 values('ajuste_tipo3','0'),('nota_pie_plan','x\nCoronas, incrustaciones y prótesis: durante el primer año cubrimos el 50% del costo de rehacerlo; del primer al segundo año, el 25%.\ny') on conflict do nothing; create table if not exists agenda_reglas_v2(id int primary key); create table if not exists catalogo_tratamientos(id uuid primary key default gen_random_uuid(), nombre text, precio numeric)`);
 const intenta=async q=>{try{await db.query(q);return 'entra'}catch(e){return 'RECHAZA: '+e.message.slice(0,80)}};
 const cob=`insert into pagos_v2(monto,moneda,metodo,origen) values (5,'MXN','Efectivo','paciente')`;
 console.log('antes  cobro Efectivo →',await intenta(cob)); console.log('antes  Clip →',await intenta(cob.replace('Efectivo','Clip')));
@@ -50,3 +50,4 @@ await db.exec(`reset role; set role anon`); console.log('sin sesión',JSON.strin
 
 await db.exec('reset role');
 console.log('especialidad',(await db.query(`select (select value from config_v2 where key='ajuste_tipo3') a, (select count(*) from grupos_v2)::int n, (select activo from grupos_v2) act, (select citas from grupos_v2) c`)).rows);
+console.log((await db.query("select value from config_v2 where key='nota_pie_plan'")).rows[0].value);
