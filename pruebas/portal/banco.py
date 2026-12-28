@@ -16,16 +16,22 @@ def semilla():
                       dict(id='p2',nombre='John',apellidos='Seguro',telefono='6195551234',tipo_paciente=2,tiene_seguro=True,idioma='en',created_at=f(-3))],
       'seguros_v2':[dict(id='s2',paciente_id='p2',aseguradora='MetLife',grupo='MTS',pct_preventivo=100,pct_basico=80,pct_mayor=50,max_anual=1500,max_anual_restante=1500,deducible=50,deducible_usado=0,quien_paga='al consultorio',created_at=f(-3))]}
 class Banco:
-    def __init__(s, sem=None, w=1280, h=900, portal='nuevo.html', esquema=True, fecha=None):
-        s.pw=sync_playwright().start(); s.b=s.pw.chromium.launch(); s.pg=s.b.new_page(viewport=dict(width=w,height=h))
+    def __init__(s, sem=None, w=1280, h=900, portal='nuevo.html', esquema=True, fecha=None, dedo=False):
+        s.pw=sync_playwright().start(); s.b=s.pw.chromium.launch(); s.pg=s.b.new_page(viewport=dict(width=w,height=h),**(dict(has_touch=True,is_mobile=True) if dedo else {}))
         s.err=[]; s.con=[]; s.dial=[]
         s.pg.on('pageerror',lambda e:s.err.append(str(e)[:400])); s.pg.on('console',lambda m:m.type=='error' and 'net::' not in m.text and s.con.append(m.text[:300]))
         def d(x): s.dial.append(x.message); x.accept()
         s.pg.on('dialog',d)
         s.pg.add_init_script('window.__SEMILLA='+json.dumps(sem or semilla())+';'+('window.ESQ='+(AQUI/(esquema if isinstance(esquema,str) else 'esquema2.json')).read_text()+';' if esquema else ''))
         s.pg.add_init_script((AQUI/'falso.js').read_text())
-        s.pg.route('**/*',lambda r: r.continue_() if r.request.url.startswith(('file:','data:','blob:')) else r.abort())
-        s.pg.add_init_script("document.addEventListener('DOMContentLoaded',()=>{window.__AV=[];const a=window.aviso;window.aviso=(t,k)=>{__AV.push((k||'')+':'+t);return a(t,k)};window.FUERA=(u,o,R)=>R({ok:true,whatsapp:'texto'},200)})"); s.pg.goto('file://'+str((AQUI/portal).resolve())); s.pg.wait_for_timeout(900)
+        s.pg.route('**/*',s.ruta)
+        s.pg.add_init_script("document.addEventListener('DOMContentLoaded',()=>{window.__AV=[];const a=window.aviso;window.aviso=(t,k)=>{__AV.push((k||'')+':'+t);return a(t,k)};window.FUERA=(u,o,R)=>R({ok:true,whatsapp:'texto'},200)})"); s.pg.goto('https://portal.test/'+str(portal)); s.pg.wait_for_timeout(900)
+    def ruta(s,r):
+        u=r.request.url
+        if u.startswith('https://portal.test/'):
+            q=AQUI/u.split('/',3)[3].split('?')[0]
+            return r.fulfill(path=str(q)) if q.is_file() else r.fulfill(status=404,body='')
+        return r.continue_() if u.startswith(('file:','data:','blob:')) else r.abort()
     def js(s,c,a=None): return s.pg.evaluate(c,a) if a is not None else s.pg.evaluate(c)
     def db(s,t): return s.js('t=>JSON.parse(JSON.stringify(DB[t]||[]))',t)
     def esp(s,ms=350): s.pg.wait_for_timeout(ms)

@@ -1,0 +1,21 @@
+from banco import *
+from t2x import SUMA
+b=Banco(); P=b.paso; h=f(0)
+print('#### ASEGURANZA')
+P('abre',"()=>abrePaciente('p2','odonto')")
+P('plan con endo+resina+corona',"async()=>{nuevaLinea();S.nl.sel={c4:{id:'c4',nombre:'Endodoncia',piezas:['36'],cant:1,cita:1},c2:{id:'c2',nombre:'Resina',piezas:['16'],cant:1,cita:1},c3:{id:'c3',nombre:'Corona',piezas:['36'],cant:1,cita:2}};await guardaNuevaLineaPlan();}")
+REN="()=>S.ficha.calc.reng.map(r=>[r.nombre,'guardado',r.t.precio,'motor',r.precio,'cubreUSD',r.cubre,'paciente',r.delPaciente,r.arancelNivel])"
+P('renglones',REN)
+P('cambia precio resina a 1000 a mano',"async()=>{const t=S.ficha.trats.find(x=>x.nombre=='Resina');abreTrat(t.id);$('tr-p').value=1000;await guardaPrecioTrat(t.id);}")
+P('renglones',REN)
+P('termina cita 1',"async()=>{const t=S.ficha.trats.find(x=>x.nombre=='Endodoncia');finalizarCita(t.id);FZ.met='Tarjeta';fzCobro();await guardaFinalizar();}")
+P('suma',SUMA)
+P('claim',"()=>JSON.stringify([DB.claims_v2,DB.claim_lineas_v2])")
+P('quitar palomita resina antes de mandar',"async()=>{const t=S.ficha.trats.find(x=>x.nombre=='Resina');await desTerminaTrat(t.id);return JSON.stringify(DB.tratamientos_v2.find(x=>x.id==t.id).completado)}")
+P('volver a terminar',"async()=>{const t=S.ficha.trats.find(x=>x.nombre=='Resina');if(t.completado)return 'sigue terminado';finalizarCita(t.id);FZ.cobrar=false;fzCobro();await guardaFinalizar();}")
+P('mandar claim',"async()=>{const c=DB.claims_v2[0].id;irAClaim(c);await new Promise(r=>setTimeout(r,400));mandaClaim(c);await confirmaEnvio(c);return DB.claims_v2[0].estado}")
+P('cheque: endo pagada, resina no',"async()=>{const c=DB.claims_v2[0].id;await new Promise(r=>setTimeout(r,300));registraCheque(c);const L=S.claimAbierto.lineas;const def=L.map((l,i)=>[l.descripcion,l.monto_cobrado,l.monto_estimado,$('ch-m-'+i).value]);L.forEach((l,i)=>{if(/Endo/.test(l.descripcion)){$('ch-m-'+i).value=l.monto_estimado}else if(/Resina/.test(l.descripcion)){$('ch-m-'+i).value=0;$('ch-r-'+i).value='no_cubierto'}else {$('ch-m-'+i).value=0;$('ch-r-'+i).value='no_cubierto'}tocaMotivo(i)});await guardaCheque(c);return JSON.stringify([def,DB.cheques_v2,DB.claims_v2[0].estado,DB.seguros_v2[0].max_anual_restante])}")
+P('ficha',"()=>abrePaciente('p2','finanzas')",None,700)
+P('suma',SUMA); P('renglones',REN)
+P('dinero',"async()=>{ir('dinero')}",None,900); print(b.js("document.getElementById('hoja').innerText")[:900])
+print(json.dumps(b.choques(),ensure_ascii=False)); b.fin()
