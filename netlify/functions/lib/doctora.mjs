@@ -13,6 +13,7 @@
 //  Lo demás se hace y se avisa.
 // ═══════════════════════════════════════════════════════════════════
 
+import { loQueDebe } from "./deuda.mjs";
 import { creaLiga, docsDeCita, ligaDe, mandaLiga, textos as textosConsent } from "./consentimientos.mjs";
 import * as agenda from "./agenda.mjs";
 import { ligaDeClip } from "./clip.mjs";
@@ -191,7 +192,7 @@ async function resumenPaciente(pid) {
     sbGet("seguros_v2", `paciente_id=eq.${pid}&order=created_at.desc&limit=1`).catch(() => []),
     sbGet("planes_v2", `paciente_id=eq.${pid}&order=created_at.desc`).catch(() => []),
     sbGet("citas_v2", `paciente_id=eq.${pid}&fecha=gte.${hoy()}&estado=in.(pendiente,confirmada,apartada)&order=fecha&limit=4`).catch(() => []),
-    sbGet("pagos_v2", `paciente_id=eq.${pid}&select=monto,moneda,fecha,plan_id`).catch(() => []),
+    sbGet("pagos_v2", `paciente_id=eq.${pid}&select=monto,moneda,tipo_cambio,fecha,plan_id,tratamiento_id,origen,concepto`).catch(() => []),
     sbGet("notas_clinicas_v2", `paciente_id=eq.${pid}&order=created_at.desc&limit=12`).catch(() => []),
     sbGet("documentos_v2", `paciente_id=eq.${pid}&order=fecha.desc&limit=6`).catch(() => []),
   ]);
@@ -203,8 +204,10 @@ async function resumenPaciente(pid) {
   const hechos = trats.filter((t) => t.completado);
   // igual que el portal: los pagos de ESTE plan, más los que no traen plan
   const delPlan = plan ? pagos.filter((p) => p.plan_id === plan.id || !p.plan_id) : pagos;
-  const pagado = delPlan.reduce((s, p) => s + (Number(p.monto) || 0), 0);
-  const hecho = hechos.reduce((s, t) => s + (Number(t.precio) || 0), 0);
+  const lineas = segs[0] && hechos.length
+    ? await sbGet("claim_lineas_v2", `tratamiento_id=in.(${hechos.map((t) => t.id).join(",")})&select=tratamiento_id,monto_estimado`).catch(() => [])
+    : [];
+  const debe = loQueDebe({ plan, trats, pagos: delPlan, seg: segs[0] || null, lineas, hoy: hoy() });
   return {
     paciente_id: pac.id,
     nombre: nombreDe(pac),
@@ -230,7 +233,8 @@ async function resumenPaciente(pid) {
       hecho: !!t.completado,
       claim: t.reclamo_estado || null,
     })),
-    debe: Math.max(0, Math.round((hecho - pagado) * 100) / 100),
+    debe,
+    moneda: plan?.moneda === "USD" ? "USD" : "MXN",
     /* Lo que hay que saber de este paciente antes de atenderlo */
     notas_importantes: notas.filter(esImportante).map((n) => ({
       titulo: n.titulo || null,
@@ -1180,34 +1184,42 @@ async function corre(nombre, a, quien, ctx) {
     if (nombre === "quien_debe") {
       if (!puede("dinero")) return "No tienes permiso para el dinero.";
       const [planes, pacs] = await Promise.all([
-        sbGet("planes_v2", "select=id,paciente_id,titulo&limit=500").catch(() => []),
+        sbGet("planes_v2", "select=id,paciente_id,titulo,moneda,tipo_cambio,es_seguro,desc_global&limit=2000").catch(() => []),
         sbGet("pacientes_v2", "select=id,nombre,apellidos&limit=1000").catch(() => []),
       ]);
       const nom = {}; pacs.forEach((p) => (nom[p.id] = nombreDe(p)));
-      const [trats, pagos] = await Promise.all([
-        sbGet("tratamientos_v2", "completado=is.true&select=plan_id,precio,fecha_terminado&limit=2000").catch(() => []),
-        sbGet("pagos_v2", "select=plan_id,paciente_id,monto&limit=2000").catch(() => []),
+      const [trats, pagos, segs, lineas] = await Promise.all([
+        sbGet("tratamientos_v2", "completado=is.true&select=id,plan_id,completado,precio,precio_seguro,descuento_pct,seguro_pagado,reclamo_estado,reclamo_quien_paga,fecha_terminado&order=fecha_terminado.desc&limit=5000").catch(() => []),
+        sbGet("pagos_v2", "select=plan_id,paciente_id,tratamiento_id,monto,moneda,tipo_cambio,origen,concepto&order=fecha.desc&limit=5000").catch(() => []),
+        sbGet("seguros_v2", "select=paciente_id,quien_paga,credito_vence&order=created_at.desc&limit=2000").catch(() => []),
+        sbGet("claim_lineas_v2", "select=tratamiento_id,monto_estimado&limit=5000").catch(() => []),
       ]);
+      const segDe = {}; segs.forEach((s) => { segDe[s.paciente_id] = segDe[s.paciente_id] || s; });
+      const cuantosPlanes = {}; planes.forEach((p) => { cuantosPlanes[p.paciente_id] = (cuantosPlanes[p.paciente_id] || 0) + 1; });
       const porPac = {};
       for (const pl of planes) {
         const h = trats.filter((t) => t.plan_id === pl.id);
         // mismos pagos que cuenta el portal: los de este plan y los sueltos
         const g = pagos.filter((x) => x.plan_id === pl.id ||
-          (!x.plan_id && x.paciente_id === pl.paciente_id));
-        const d = h.reduce((s, t) => s + (Number(t.precio) || 0), 0) -
-                  g.reduce((s, x) => s + (Number(x.monto) || 0), 0);
-        if (d > 1) {
+          (!x.plan_id && x.paciente_id === pl.paciente_id && cuantosPlanes[pl.paciente_id] === 1));
+        const usd = pl.moneda === "USD";
+        const d = loQueDebe({ plan: pl, trats: h, pagos: g, seg: segDe[pl.paciente_id] || null, lineas, hoy: hoy() });
+        if (d > 0) {
           const ult = h.map((t) => t.fecha_terminado).filter(Boolean).sort().slice(-1)[0];
+          const x = porPac[pl.paciente_id], pesos = Math.round((x?.en_pesos || 0) + (usd ? d * (Number(pl.tipo_cambio) || 18) : d));
+          const igual = !x || x.moneda === (usd ? "USD" : "MXN");   // con planes en dos monedas se dice en pesos
           porPac[pl.paciente_id] = {
             paciente_id: pl.paciente_id,
             nombre: nom[pl.paciente_id] || "—",
-            debe: Math.round(d),
+            debe: igual ? Math.round((x?.debe || 0) + d) : pesos,
+            moneda: igual && usd ? "USD" : "MXN",
+            en_pesos: pesos,
             desde: ult || null,
           };
         }
       }
-      const lista = Object.values(porPac).sort((x, y) => y.debe - x.debe).slice(0, 15);
-      return { cuantos: lista.length, total: lista.reduce((s, x) => s + x.debe, 0), pacientes: lista };
+      const lista = Object.values(porPac).sort((x, y) => y.en_pesos - x.en_pesos).slice(0, 15);
+      return { cuantos: lista.length, total_en_pesos: lista.reduce((s, x) => s + x.en_pesos, 0), pacientes: lista };
     }
 
     if (nombre === "corte_del_dia") {
