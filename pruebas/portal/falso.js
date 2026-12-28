@@ -27,6 +27,10 @@ function dispara(t,op,r){ // los triggers de su base
   if(t==='tratamientos_v2'){ const p=(DB.planes_v2||[]).find(x=>x.id===r.plan_id); if(r.completado&&p?.es_seguro&&r.reclamo_estado==='no_aplica'){r.reclamo_estado='por_enviar';r.fecha_completado=r.fecha_completado||new Date().toISOString().slice(0,10);} if(p&&!p.es_seguro) r.reclamo_estado='no_aplica'; }
   if(t==='pagos_v2'&&op==='I'&&r.origen==='aseguradora'&&r.tratamiento_id){const x=(DB.tratamientos_v2||[]).find(y=>y.id===r.tratamiento_id); if(x)x.reclamo_estado='pagado';}
 }
+function sellaOrto(r,b){ const L=['aclaraciones','visible_portal','cita_id'];
+  if(r.sellada_en&&r.sello){ for(const k of Object.keys(b)) if(!L.includes(k)&&JSON.stringify(b[k])!==JSON.stringify(r[k])) return 'Esa nota ya está sellada: no se puede cambiar';
+    if(b.aclaraciones){ const n=(r.aclaraciones||[]).length; if(b.aclaraciones.length!==n+1) return 'Esa nota ya está sellada: solo se le agregan aclaraciones'; Object.assign(b.aclaraciones[n],{en:new Date().toISOString(),quien:'Dra. Itzel Gallegos'}); } }
+  else if(b.sellada_en){ b.sellada_en=new Date().toISOString(); b.sellada_por='Dra. Itzel Gallegos'; b.sello='A1B2C3D4E5F6'; } return null; }
 const J=(d,s=200)=>new Response(d==null?'':JSON.stringify(d),{status:s,headers:{'Content-Type':'application/json'}});
 const err=(msg,code,s=400)=>J({message:msg,code},s);
 const nomP=id=>{const p=(DB.pacientes_v2||[]).find(x=>x.id===id)||{};return ((p.nombre||'')+' '+(p.apellidos||'')).trim();};
@@ -75,10 +79,10 @@ window.fetch = async (u,o={}) => {
   const ahora=new Date().toISOString();
   if(m==='POST'){ const oc=u.searchParams.get('on_conflict'); const out=[];
     for(const r of [].concat(b)){ if(oc){const e=DB[t].find(x=>oc.split(',').every(k=>String(x[k])===String(r[k]))); if(e){Object.assign(e,r);out.push({...e});continue;}}
-      const f={id:uid(),created_at:ahora,...(t==='tratamientos_v2'?{reclamo_estado:'no_aplica'}:{}),...r}; dispara(t,'I',f); if(r.id&&DB[t].some(x=>x.id===r.id)) return err('duplicate key','23505',409); DB[t].push(f); out.push({...f}); }
+      const f={id:uid(),created_at:ahora,...(t==='tratamientos_v2'?{reclamo_estado:'no_aplica'}:{}),...r}; if(t==='ortodoncia_citas_v2') sellaOrto({},f); dispara(t,'I',f); if(r.id&&DB[t].some(x=>x.id===r.id)) return err('duplicate key','23505',409); DB[t].push(f); out.push({...f}); }
     return J(out,201); }
-  if(m==='PATCH'){ const a=DB[t].filter(pasa); a.forEach(r=>{Object.assign(r,b);dispara(t,'U',r);}); return J(a.map(r=>({...r}))); }
-  if(m==='DELETE'){ const quita=DB[t].filter(pasa); DB[t]=DB[t].filter(r=>!quita.includes(r)); return J(quita); }
+  if(m==='PATCH'){ const a=DB[t].filter(pasa); if(t==='ortodoncia_citas_v2') for(const r of a){ const z=sellaOrto(r,b); if(z) return err(z,'P0001'); } a.forEach(r=>{Object.assign(r,b);dispara(t,'U',r);}); return J(a.map(r=>({...r}))); }
+  if(m==='DELETE'){ const quita=DB[t].filter(pasa); if(t==='ortodoncia_citas_v2'&&quita.some(r=>r.sello)) return err('Esa nota ya está sellada: no se puede borrar','P0001'); DB[t]=DB[t].filter(r=>!quita.includes(r)); return J(quita); }
 };
 const ses={access_token:'tok',expires_at:Date.now()/1000+3600,user:{id:'u-itzel',email:'itzel@x'}};
 window.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:ses}}),refreshSession:async()=>({data:{session:ses}}),getUser:async()=>({data:{user:ses.user}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:async()=>({})},
