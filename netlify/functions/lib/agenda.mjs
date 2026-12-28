@@ -659,7 +659,7 @@ export async function apartar({
      cualquier tratamiento son 120: el tipo manda sobre eso, salvo
      que a ella le hayan pedido otra duracion a proposito. */
   if (tipo?.duracion_min && !Number(duracionPedida)) {
-    duracion = Number(tipo.duracion_min) || duracion;
+    duracion = Number(tipo.duracion_min) + Math.max(0, Number(tipo.limpiar_min) || 0);
   }
 
   /* el hueco se comprueba ya con la duracion buena: con la de

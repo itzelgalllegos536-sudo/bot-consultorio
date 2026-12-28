@@ -24,6 +24,7 @@ import { leerChat, guardarChat, listarChats, ventanaAbierta } from "./comun.mjs"
 import { copiaEnSuBase } from "./espejo.mjs";
 import { destinoWa } from "./telefono.mjs";
 import { horariosPara } from "./horarios.mjs";
+import { minutosQueAparta } from "./tipos.mjs";
 import { pule } from "./estilo.mjs";
 import { ponBorrador } from "./borrador.mjs";
 
@@ -1783,7 +1784,7 @@ ${reglas
 # Cuánto dura cada cosa
 ${(Array.isArray(tipos) && tipos.length)
   ? tipos.filter((t) => t && t.nombre)
-      .map((t) => `- ${t.nombre}: ${Number(t.duracion_min) || Number(reglas?.duracion_default_min) || 120} minutos.`)
+      .map((t) => `- ${t.nombre}: ${minutosQueAparta(t) || Number(reglas?.duracion_default_min) || 120} minutos${Number(t.limpiar_min) ? ` (${t.duracion_min} con el paciente y ${t.limpiar_min} para limpiar; al paciente solo se le dicen ${t.duracion_min})` : ""}.`)
       .join("\n")
   : "- No tienes la lista cargada: pregúntale a la doctora cuánto dura antes de apartar nada."}
 - Si el tratamiento no está en esa lista, son ${Number(reglas?.duracion_default_min) || 120} minutos, no una hora. El tiempo no es solo el tratamiento: es el consentimiento, acomodar, cobrar y limpiar.

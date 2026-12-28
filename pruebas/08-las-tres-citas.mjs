@@ -8,7 +8,7 @@ const d=new Date(); d.setDate(d.getDate()+((8-d.getDay())%7||7)+1); const DIA=d.
 const viejo=new Date(Date.now()-40*864e5).toISOString(), ahorita=new Date().toISOString();
 const T=(id,nombre,duracion_min,precio_promo,x={})=>({id,nombre,nombre_en:nombre,duracion_min,precio_promo,activo:true,anticipo_pct:100,orden:1,catalogo_id:null,...x});
 /* como estan hoy en su pagina */
-const tipos=[T("t1","Valoración (primera vez)",45,300),T("t2","Consulta de revisión",45,200),T("t3","Limpieza",60,599),T("t4","Consulta con especialista",60,1500,{anticipo_fijo:500}),T("t5","Consulta de prueba",15,1)];
+const tipos=[T("t1","Valoración (primera vez)",45,300,{limpiar_min:15}),T("t2","Consulta de revisión",45,200),T("t3","Limpieza",60,599),T("t4","Consulta con especialista",60,1500,{anticipo_fijo:500}),T("t5","Consulta de prueba",15,1)];
 const cita=(id,tratamiento,telefono,x={})=>({id,nombre:id,telefono,fecha:DIA,hora:"10:00",tratamiento,estado:"pendiente",doctora:"itzel",created_at:ahorita,pago_estado:"no_aplica",pago_requerido:false,...x});
 const ap=(hora,con)=>({herramientas:[{nombre:"apartar_cita",con:{fecha:DIA,hora,...con}}]});
 const m=montaMundo({semilla:{
@@ -32,10 +32,11 @@ await dice("5216647770001","quiero cita","Nora"); await dice("5216647770002","qu
 await dice("5216647770003","limpieza","Lola"); await dice("5216647770004","consulta","Nuevo");
 const de=(h)=>citas().find(c=>c.hora===h);
 const ok=(c,n,$,min)=>c&&c.tratamiento===n&&Number(c.pago_monto)===$&&/clip/.test(c.pago_liga||"")&&c.duracion_min===min&&c.pago_requerido===true;
-juzga(ok(de("12:00"),"Valoración (primera vez)",300,45),"nuevo por WhatsApp: $300 con liga, aunque el modelo diga revisión");
+juzga(ok(de("12:00"),"Valoración (primera vez)",300,60),"nuevo por WhatsApp: $300 con liga y 60 minutos apartados (45 y 15 para limpiar), aunque el modelo diga revisión");
 juzga(ok(de("13:00"),"Consulta de revisión",200,45),"dado de alta: seguimiento $200 con liga, aunque el modelo diga primera vez");
 juzga(ok(de("14:00"),"Limpieza",599,60),"limpieza: $599 con liga y 60 minutos");
-juzga(ok(de("15:00"),"Valoración (primera vez)",300,45),"expediente que abrió el bot y nunca ha venido: sigue siendo primera vez");
+juzga(ok(de("15:00"),"Valoración (primera vez)",300,60),"expediente que abrió el bot y nunca ha venido: sigue siendo primera vez");
+const pub=await (await import("../netlify/functions/lib/tipos.mjs")).tiposDeCita(false); juzga(pub.find(t=>t.clase==="primera").duracion_min===45&&/Valoración \(primera vez\): .*Dura 45 minutos/.test(m.alModelo[0].system),"al paciente se le dicen 45, no los 60");
 juzga(/muela/.test(de("12:00")?.notas||""),"el motivo queda en las notas");
 await dice("5216647770002","quiero una resina","Paula");
 juzga(!de("16:00"),"otro tratamiento NO se aparta solo");
@@ -72,7 +73,7 @@ const { default: agendar }=await import("../netlify/functions/agendar.mjs");
 const pag=async(b)=>(await agendar(new Request("https://x/api/agendar",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)}))).json();
 const lista=(await pag({accion:"tipos"})).tipos; juzga(lista.length===3&&lista.map(t=>t.precio).join()==="300,200,599","la página enseña las tres: 300, 200, 599");
 const r=await pag({accion:"apartar",nombre:"Pepe Pagina",telefono:"6647770009",email:"p@x.com",tipo:"t1",fecha:DIA,hora:"09:00",motivo:"revision"});
-const pc=de("09:00"); juzga(r.anticipo===300&&/clip/.test(r.liga_pago||"")&&pc?.duracion_min===45&&pc?.apartada_hasta&&pc?.doctora==="itzel","por la página: $300, liga, duración, doctora y apartado completos");
+const pc=de("09:00"); juzga(r.anticipo===300&&/clip/.test(r.liga_pago||"")&&pc?.duracion_min===60&&pc?.apartada_hasta&&pc?.doctora==="itzel","por la página: $300, liga, duración, doctora y apartado completos");
 juzga(citas().filter(c=>c.hora==="09:00").length===1,"y una sola cita");
 
 const { buscaTipo }=await import('../netlify/functions/lib/cobro.mjs');

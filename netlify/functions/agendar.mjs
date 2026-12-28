@@ -42,7 +42,7 @@ const json = (data, status = 200) =>
     headers: { "Content-Type": "application/json", ...CORS },
   });
 
-import { tiposDeCita, politicaDeCitas, r2, config_ } from "./lib/tipos.mjs";
+import { tiposDeCita, politicaDeCitas, r2, config_, minutosQueAparta } from "./lib/tipos.mjs";
 
 
 /* ── ¿ya es paciente? ─────────────────────────────────────────────
@@ -193,7 +193,7 @@ export default async (req) => {
            vale eso que "Por definir" en la pantalla de alguien que
            acaba de pagar. */
         tipo: t ? (en ? t.nombre_en || t.nombre : t.nombre) : (c.tratamiento || null),
-        duracion_min: Number(c.duracion_min) || t?.duracion_min || null,
+        duracion_min: t?.duracion_min || Number(c.duracion_min) || null,
         pagado: String(c.pago_estado || "") === "pagado",
         paga_anticipo: Boolean(c.pago_requerido),
         monto: c.pago_monto ?? null,
@@ -216,7 +216,7 @@ export default async (req) => {
       const tipos = await tiposDeCita(a.en === true || a.en === "true");
       const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
       const dias = await agenda.porDia({
-        duracion: Number(a.duracion) || t?.duracion_min || null,
+        duracion: minutosQueAparta(t) || Number(a.duracion) || null,
         franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
         /* Una hora por día, con la misma regla que Isabella: que no se
            note qué tan libre está la agenda. */
@@ -232,7 +232,7 @@ export default async (req) => {
       const tipos = await tiposDeCita(a.en === true || a.en === "true");
       const t = tipos.find((x) => x.clave === String(a.tipo)) || null;
       const opciones = await agenda.repartidos({
-        duracion: Number(a.duracion) || t?.duracion_min || null,
+        duracion: minutosQueAparta(t) || Number(a.duracion) || null,
         franja: ["manana", "tarde"].includes(a.franja) ? a.franja : "cualquiera",
       });
       return json({
@@ -259,7 +259,7 @@ export default async (req) => {
         id: a.tipo || tipos[0]?.clave, en,
         deAlta: yo.incierto ? null : await esDeAlta(yo.paciente_id),
       })) || tipos[0] || null;
-      const duracion = t?.duracion_min || Number(a.duracion) || 60;
+      const duracion = minutosQueAparta(t) || Number(a.duracion) || 60;
 
       /* ── el expediente ────────────────────────────────────
          Quien mete su propia cita desde la pagina no tenia expediente:

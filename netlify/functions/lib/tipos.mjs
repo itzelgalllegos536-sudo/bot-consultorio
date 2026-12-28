@@ -40,7 +40,7 @@ export async function config_(clave, siNoEsta) {
    Los tipos viven en agenda_tipos_v2 (nombre y duración). El precio
    vive en config_v2, para que se pueda mover sin tocar código. */
 const TIPOS_DE_RESPALDO = [
-  { clave: "valoracion", clase: "primera", nombre: "Valoración (primera vez)", nombre_en: "First visit consultation", duracion_min: 45, precio: 300 },
+  { clave: "valoracion", clase: "primera", nombre: "Valoración (primera vez)", nombre_en: "First visit consultation", duracion_min: 45, limpiar_min: 15, precio: 300 },
   { clave: "revision", clase: "seguimiento", nombre: "Consulta de revisión", nombre_en: "Follow-up visit", duracion_min: 45, precio: 200 },
   { clave: "limpieza", clase: "limpieza", nombre: "Limpieza", nombre_en: "Dental cleaning", duracion_min: 60, precio: 599 },
 ];
@@ -64,6 +64,12 @@ export function claseDe(nombre) {
   if (/consult/.test(n)) return "primera";
   return null;
 }
+
+/* Cuanto se aparta de verdad: lo que dura con el paciente mas lo que la
+   doctora necesita para limpiar. Al paciente solo se le dice lo que dura
+   (duracion_min); el hueco de la agenda siempre sale de aqui. */
+export const minutosQueAparta = (t) =>
+  t && Number(t.duracion_min) ? Number(t.duracion_min) + Math.max(0, Number(t.limpiar_min) || 0) : null;
 
 /* La cita de prueba no se le ensena a nadie: ni en la pagina ni en la
    lista de Isabella. Solo sale si se pide por su nombre. */
@@ -259,6 +265,7 @@ export async function tiposDeCita(en = false) {
            el tiempo que aparta la autoagenda es el mismo que tiene el
            tratamiento en el portal. */
         duracion_min: Number(t.duracion_min) || Number(delCat?.minutos) || 60,
+        limpiar_min: Math.max(0, Number(t.limpiar_min) || 0),
         franja: t.franja || null,
         precio: precioIdioma,
         /* Se redondea a unidades: la mitad de 599 da 299.5, y cobrarle

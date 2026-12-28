@@ -1,5 +1,5 @@
 import { SYSTEM_PROMPT } from "./conocimiento.mjs";
-import { tiposDeCita, politicaDeCitas, config_ } from "./tipos.mjs";
+import { tiposDeCita, politicaDeCitas, config_, minutosQueAparta } from "./tipos.mjs";
 import * as agenda from "./agenda.mjs";
 import { TOOLS_DOCTORA, ejecutaDoctora, promptDoctora } from "./doctora.mjs";
 import { listarChats, leerChat } from "./comun.mjs";
@@ -298,7 +298,7 @@ async function ejecutar(nombre, args, chat, avisos, salida = {}) {
            120 de la doctora. Aqui iba 60 fijo, o sea que una cita que
            el paciente pidio por WhatsApp se apartaba a la mitad de lo
            que de verdad dura y la siguiente quedaba encimada. */
-        duracion: Number(args.duracion_min) || tipo.duracion_min || null,
+        duracion: minutosQueAparta(tipo) || Number(args.duracion_min) || null,
         nombre: args.nombre,
         telefono: chat.wa_id,
         pacienteId: paciente ? paciente.id : null,

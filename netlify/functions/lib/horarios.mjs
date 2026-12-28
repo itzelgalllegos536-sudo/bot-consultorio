@@ -9,6 +9,7 @@
    le vuelve a ofrecer igual mientras siga libre. */
 import * as agenda from "./agenda.mjs";
 import { buscaTipo } from "./cobro.mjs";
+import { minutosQueAparta } from "./tipos.mjs";
 
 const DIA = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -33,7 +34,7 @@ export async function horariosPara({
   sinDias = [], mas = false, en = false, doctora = "itzel", revisa = null,
 } = {}) {
   const t = tipo ? await buscaTipo({ nombre: tipo }).catch(() => null) : null;
-  const dura = Number(duracion) || t?.duracion_min || null;
+  const dura = Number(duracion) || minutosQueAparta(t);
   const args = { duracion: dura, franja, doctora, sinDias };
   const da = (l, x = {}) => ({ opciones: l.map((o) => vistoBonito(o, en)), duracion: dura, ...x });
   const { opciones: todos, reglas } = await agenda.candidatos({ duracion: dura, doctora });
